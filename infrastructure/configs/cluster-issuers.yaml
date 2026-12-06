@@ -1,0 +1,37 @@
+# Let's Encrypt issuers using the HTTP-01 challenge through Traefik. HTTP-01
+# needs no cloud credentials in the cluster, which is why pods are kept away
+# from the node's IAM role. Use letsencrypt-staging while experimenting:
+# production enforces rate limits.
+#
+# Traefik redirects port 80 to HTTPS. That is fine for HTTP-01: Let's Encrypt
+# follows the redirect and does not validate the certificate it is served.
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-staging
+spec:
+  acme:
+    server: https://acme-staging-v02.api.letsencrypt.org/directory
+    email: ${ACME_EMAIL}
+    privateKeySecretRef:
+      name: letsencrypt-staging-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: letsencrypt-prod
+spec:
+  acme:
+    server: https://acme-v02.api.letsencrypt.org/directory
+    email: ${ACME_EMAIL}
+    privateKeySecretRef:
+      name: letsencrypt-prod-account
+    solvers:
+      - http01:
+          ingress:
+            ingressClassName: traefik

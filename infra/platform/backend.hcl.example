@@ -1,0 +1,4 @@
+# Copy to backend.hcl, or generate it with:
+#   tofu -chdir=infra/bootstrap output -raw backend_config > infra/platform/backend.hcl
+bucket = "pog-tfstate-123456789012-us-east-1"
+region = "us-east-1"

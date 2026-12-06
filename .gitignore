@@ -1,0 +1,20 @@
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log
+.terraform.tfstate.lock.info
+
+# Secrets that must never be committed (plaintext SOPS / age keys, kubeconfigs)
+*.agekey
+age.key
+*.dec.yaml
+kubeconfig*
+!scripts/kubeconfig.sh
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

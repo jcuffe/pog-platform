@@ -1,0 +1,15 @@
+# Copy to terraform.tfvars and fill in. Nothing in here is secret, so
+# committing terraform.tfvars keeps the platform reproducible from git.
+
+domain     = "example.com" # Route53 zone to create; delegate NS to it after the first apply
+acme_email = "you@example.com"
+
+# region            = "us-east-1"
+# availability_zone = "us-east-1a"
+# use_spot          = true
+# instance_types    = ["t4g.medium"]   # add e.g. "t4g.large" for better Spot availability
+# k3s_version       = "v1.37.3+k3s1"
+# data_volume_size  = 20
+
+# budget_alert_email = "you@example.com"
+# monthly_budget_usd = 30

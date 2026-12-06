@@ -1,0 +1,58 @@
+# Traefik is the cluster's ingress controller (k3s's bundled copy is disabled
+# so that Flux owns it). Its LoadBalancer Service is served by k3s ServiceLB,
+# which binds ports 80/443 on the node's Elastic IP. On EKS, the same release
+# would get an NLB instead.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: traefik
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  interval: 12h
+  url: oci://ghcr.io/traefik/helm/traefik
+  ref:
+    tag: 43.1.0
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: traefik
+  namespace: traefik
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: traefik
+  install:
+    crds: Create
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace # The chart ships Traefik's CRDs in crds/; keep them in step with the chart.
+    remediation:
+      retries: 3
+  values:
+    ingressClass:
+      enabled: true
+      isDefaultClass: true
+      name: traefik
+    ports:
+      web:
+        http:
+          redirections:
+            entryPoint:
+              to: websecure
+              scheme: https
+              permanent: true
+    resources:
+      requests: { cpu: 50m, memory: 64Mi }
+      limits: { memory: 256Mi }
