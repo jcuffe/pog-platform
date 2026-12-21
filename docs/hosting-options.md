@@ -116,6 +116,24 @@ days of work. Downsizing on AWS is a one-line change.
    than AWS Spot. GCP `t2a-standard-2` Spot is the only interesting paid option, for its
    8 GB of RAM.
 
+## Multi-cloud free-tier cluster (considered, rejected)
+
+One idea was a 3-node HA control plane with each node on a different provider's free tier.
+It's technically possible, since k3s supports WireGuard-meshed multicloud nodes, but
+impractical:
+
+- Outside Oracle, the free VMs have 1 GB of RAM, which is too small for a k3s server with
+  etcd.
+- Azure's free VMs last 12 months and AWS's free credits about 6, so the cluster would
+  lose its quorum or start billing as the trials run out.
+- etcd over the public internet, on shared-CPU VMs, is fragile.
+- GCP's free tier includes only about 1 GB/month of outbound traffic.
+- Volumes stay tied to one cloud, so an HA control plane doesn't make the apps HA.
+- We'd run three IaC providers, three IAM models and three billing setups.
+
+An Oracle-only multi-node design gets the useful part (surviving the loss of one VM) for
+$0. See [oracle-cloud-design.md](oracle-cloud-design.md).
+
 ## Open questions
 
 - Is a dependency on a free tier acceptable, given that Oracle changed its terms
