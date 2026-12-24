@@ -1,7 +1,7 @@
 # cert-manager issues Let's Encrypt certificates for Ingress hosts.
 # Charts come from OCI registries: unlike classic Helm repositories,
 # source-controller doesn't have to cache a multi-megabyte index.yaml, which
-# matters on a 4 GiB node.
+# matters on 2 GiB nodes.
 ---
 apiVersion: v1
 kind: Namespace

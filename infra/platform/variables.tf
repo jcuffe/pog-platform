@@ -3,13 +3,13 @@
 # ---------------------------------------------------------------------------
 
 variable "name" {
-  description = "Project/cluster name. Prefixes AWS resources, names the k3s node, and selects the Flux path clusters/<name>."
+  description = "Project/cluster name. Prefixes AWS resources, names the EKS cluster, and selects the Flux path clusters/<name>."
   type        = string
   default     = "pog"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{1,20}$", var.name))
-    error_message = "name must be 2-21 lowercase letters, digits or hyphens, starting with a letter."
+    condition     = can(regex("^[a-z][a-z0-9-]{0,17}[a-z0-9]$", var.name))
+    error_message = "name must be 2-19 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen."
   }
 }
 
@@ -19,10 +19,15 @@ variable "region" {
   default     = "us-east-1"
 }
 
-variable "availability_zone" {
-  description = "Availability zone for the node and its data volume (EBS volumes are AZ-bound). Defaults to the region's first AZ (\"<region>a\")."
-  type        = string
+variable "availability_zones" {
+  description = "Zones for the cluster and its nodes. When null, the first three that support EKS and offer every type in `instance_types`. Pin this after the first apply, so a change in AWS's offerings can't move subnets."
+  type        = list(string)
   default     = null
+
+  validation {
+    condition     = var.availability_zones == null || length(coalesce(var.availability_zones, [])) >= 2
+    error_message = "EKS needs subnets in at least two availability zones."
+  }
 }
 
 variable "tags" {
@@ -36,7 +41,7 @@ variable "tags" {
 # ---------------------------------------------------------------------------
 
 variable "domain" {
-  description = "DNS zone created in Route53 for platform apps (e.g. \"example.com\" or a delegated subdomain such as \"apps.example.com\"). Apex and wildcard records point at the node."
+  description = "DNS zone created in Route53 for platform apps (e.g. \"example.com\" or a delegated subdomain such as \"apps.example.com\"). Apex and wildcard records point at the load balancer."
   type        = string
 }
 
@@ -46,35 +51,45 @@ variable "acme_email" {
 }
 
 # ---------------------------------------------------------------------------
-# GitOps
+# Kubernetes
 # ---------------------------------------------------------------------------
 
-variable "git_repository_url" {
-  description = "HTTPS URL of this repository. Flux clones it anonymously, so it must be public (see docs/operations.md to use a private repo)."
+variable "kubernetes_version" {
+  description = "EKS Kubernetes version. Upgrade one minor version at a time."
   type        = string
-  default     = "https://github.com/jcuffe/pog-platform"
+  default     = "1.37"
 }
 
-variable "git_branch" {
-  description = "Branch Flux reconciles from. Must match ref.branch in clusters/<name>/flux-system/gotk-sync.yaml."
-  type        = string
-  default     = "master"
+variable "api_allowed_cidrs" {
+  description = "Networks that may reach the public Kubernetes API endpoint, e.g. [\"203.0.113.4/32\"]. AWS IAM still authenticates every request."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.api_allowed_cidrs) > 0 && alltrue([for c in var.api_allowed_cidrs : can(cidrhost(c, 0))])
+    error_message = "api_allowed_cidrs needs at least one valid CIDR block. An empty list would make EKS allow everyone."
+  }
+}
+
+variable "addon_versions" {
+  description = "Pinned EKS add-on versions by name (vpc-cni, kube-proxy, coredns, metrics-server). Unlisted add-ons install at EKS's default version and then stay there."
+  type        = map(string)
+  default     = {}
 }
 
 # ---------------------------------------------------------------------------
-# Compute
+# Nodes
 # ---------------------------------------------------------------------------
 
-variable "use_spot" {
-  description = "Run the node on Spot capacity (about 60-70% cheaper, but AWS may reclaim it with 2 minutes' notice; the node is then rebuilt automatically). Set false for On-Demand."
-  type        = bool
-  default     = true
+variable "node_count" {
+  description = "Number of nodes. Three small nodes can lose any one and still have pod slots for the whole platform."
+  type        = number
+  default     = 3
 }
 
 variable "instance_types" {
-  description = "Instance types the auto-scaling group may launch, in priority order. All must match `architecture`. Adding similar types (e.g. \"t4g.large\") improves Spot availability."
+  description = "Instance types the node group may launch. All must match `architecture` and should have the same size. More types give Spot more capacity to draw on."
   type        = list(string)
-  default     = ["t4g.medium"]
+  default     = ["t4g.small"]
 
   validation {
     condition     = length(var.instance_types) > 0
@@ -93,8 +108,20 @@ variable "architecture" {
   }
 }
 
+variable "use_spot" {
+  description = "Run nodes on Spot capacity, which is cheaper but can be reclaimed at two minutes' notice. Changing this replaces the node group."
+  type        = bool
+  default     = true
+}
+
+variable "create_spot_service_linked_role" {
+  description = "Create the account-wide role that Spot needs. Set false if the account already has AWSServiceRoleForEC2Spot."
+  type        = bool
+  default     = true
+}
+
 variable "cpu_credits" {
-  description = "Credit mode for burstable (T-family) instances. \"standard\" throttles CPU when credits run out, so there are never surplus charges; \"unlimited\" bursts indefinitely at extra cost. Set null if instance_types includes non-burstable types."
+  description = "Credit mode for burstable (T-family) instances. \"standard\" throttles CPU when credits run out, so there are never surplus charges; \"unlimited\" bursts at extra cost. Set null if instance_types includes non-burstable types."
   type        = string
   default     = "standard"
 
@@ -104,48 +131,31 @@ variable "cpu_credits" {
   }
 }
 
-variable "ubuntu_release" {
-  description = "Ubuntu LTS release for the node image."
-  type        = string
-  default     = "24.04"
-}
-
-variable "ami_id" {
-  description = "Pin a specific AMI. When null, the latest Canonical Ubuntu image for `ubuntu_release`/`architecture` is used, so a new Canonical release shows up as a node replacement in the next plan."
-  type        = string
-  default     = null
-}
-
-variable "root_volume_size" {
-  description = "Root volume size in GiB (OS only; cluster data lives on the data volume)."
-  type        = number
-  default     = 10
-}
-
-variable "data_volume_size" {
-  description = "Persistent data volume size in GiB. Holds k3s state, container images and PersistentVolumes. Can be grown later (gp3 resizes online)."
+variable "node_volume_size" {
+  description = "Node root volume size in GiB (OS, container images, logs)."
   type        = number
   default     = 20
 }
 
-variable "data_volume_snapshot_retention" {
-  description = "Number of daily data-volume snapshots kept by Data Lifecycle Manager."
-  type        = number
-  default     = 7
+variable "node_update_strategy" {
+  description = "\"DEFAULT\" adds new nodes before removing old ones, up to two per zone, and needs EC2 quota for them. \"MINIMAL\" removes first, so it needs no extra quota but causes brief downtime."
+  type        = string
+  default     = "DEFAULT"
+
+  validation {
+    condition     = contains(["DEFAULT", "MINIMAL"], var.node_update_strategy)
+    error_message = "node_update_strategy must be \"DEFAULT\" or \"MINIMAL\"."
+  }
 }
 
-# ---------------------------------------------------------------------------
-# Kubernetes
-# ---------------------------------------------------------------------------
-
-variable "k3s_version" {
-  description = "k3s release to install (https://github.com/k3s-io/k3s/releases). Changing it replaces the node; the data volume carries the cluster across."
+variable "node_patch_schedule" {
+  description = "When nodes move to the latest patched image, as an EventBridge Scheduler expression in UTC."
   type        = string
-  default     = "v1.37.3+k3s1"
+  default     = "cron(0 9 ? * TUE *)"
 }
 
 variable "vpc_cidr" {
-  description = "VPC CIDR. Must not overlap k3s's pod (10.42.0.0/16) or service (10.43.0.0/16) ranges."
+  description = "VPC CIDR. Pods get addresses from it too."
   type        = string
   default     = "10.0.0.0/16"
 }
@@ -157,7 +167,7 @@ variable "vpc_cidr" {
 variable "monthly_budget_usd" {
   description = "Monthly AWS cost budget. You get an email at 80% of actual spend and at 100% of forecast spend."
   type        = number
-  default     = 30
+  default     = 160
 }
 
 variable "budget_alert_email" {

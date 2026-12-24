@@ -3,25 +3,24 @@
 ## Goals
 
 1. The platform is a Kubernetes cluster on AWS, exposing the full Kubernetes API.
-2. Every AWS resource needed to bring the cluster up is defined in IaC.
-3. Workloads in the cluster are defined and managed with standard, open-source GitOps
+2. AWS operates the control plane, and nodes are created, drained and replaced without us.
+3. Every AWS resource needed to bring the cluster up is defined in IaC.
+4. Workloads in the cluster are defined and managed with standard, open-source GitOps
    tooling.
-4. It is as cheap as possible for now, and portable to EKS later.
+5. Within those limits, it is as cheap as possible.
 
 ## How it fits together
 
 ```
-operator --tofu apply--> AWS:  VPC ─ public subnet ─ security group (80/443 only)
-                               Elastic IP ◄─────────────────────┐ (claimed at boot)
-                               EBS data volume (gp3, encrypted) ◄┤ (attached at boot)
-                               ASG (min=max=1, Spot) ─► EC2 node ┘
-                               Route53 zone: apex + *.domain → Elastic IP
-                               SSM params: sops age key (in), kubeconfig (out)
-                               DLM: daily data-volume snapshots, keeps 7
+operator --tofu apply--> AWS:  VPC ─ 3 public subnets (one per zone, no NAT)
+                               EKS control plane + add-ons (VPC CNI, kube-proxy, CoreDNS, metrics-server)
+                               managed node group: 3 × t4g.small Spot
+                               NLB :80/:443 ─► NodePorts 30080/30443 on every node
+                               Route53 zone: apex + *.domain → NLB
+                               EventBridge schedule: weekly node patching
 
-EC2 node boot (infra/platform/templates/user-data.sh.tftpl):
-  claim EIP → attach/mount data volume at /var/lib/rancher → install k3s
-  → publish kubeconfig to SSM → create cluster-vars ConfigMap + sops-age Secret
+operator --scripts/bootstrap-flux.sh--> cluster:
+  cluster-vars ConfigMap (from OpenTofu outputs) + sops-age Secret (from SSM)
   → kubectl apply clusters/pog/flux-system  (Flux now owns the cluster)
 
 Flux (from git, master branch):
@@ -33,84 +32,85 @@ Flux (from git, master branch):
 
 ### The IaC ↔ GitOps contract
 
-OpenTofu knows things git shouldn't hard-code, such as the domain, the public IP and the
-region. The boot script writes them into the `flux-system/cluster-vars` ConfigMap, and
-Flux substitutes `${DOMAIN}`, `${ACME_EMAIL}`, `${PUBLIC_IP}`, `${CLUSTER_NAME}` and
-`${AWS_REGION}` into manifests. This ConfigMap and the `sops-age` Secret are the only
-things placed in the cluster outside of git. Any future cluster, such as one on EKS,
-needs only those two objects to run the same tree.
+OpenTofu knows things git shouldn't hard-code, such as the domain and the region.
+`scripts/bootstrap-flux.sh` writes them into the `flux-system/cluster-vars` ConfigMap, and
+Flux substitutes `${DOMAIN}`, `${ACME_EMAIL}`, `${CLUSTER_NAME}`, `${AWS_REGION}` and
+`${VPC_CIDR}` into manifests. This ConfigMap and the `sops-age` Secret are the only things
+placed in the cluster outside of git. Two port numbers are also shared by hand: Traefik's
+NodePorts must match `ingress_ports` in `infra/platform/loadbalancer.tf`.
 
 ## Decisions
 
 | Decision | Choice | Why / trade-off |
 | --- | --- | --- |
-| Kubernetes distribution | k3s, single server node, embedded SQLite datastore | A certified, complete Kubernetes API with about 500–700 MiB of control-plane overhead. With SQLite (rather than embedded etcd), a replacement node with a new private IP simply resumes the cluster. |
-| IaC tool | OpenTofu | Open source (MPL-2.0), HCL, native S3 state locking (no DynamoDB). It stays nearly interchangeable with Terraform. |
-| GitOps tool | Flux v2 (source, kustomize, helm and notification controllers only) | CNCF graduated, about 200–300 MiB in total, and decrypts SOPS natively. The image-automation controllers are left out to save memory. |
-| Instance | `t4g.medium` (Graviton, 2 vCPU / 4 GiB), Spot | Cheapest $/GiB. Apps must ship arm64 or multi-arch images. CPU credits are set to `standard`, so there are never surprise "unlimited" charges. |
-| Node lifecycle | ASG of exactly 1, plus a persistent EBS volume and Elastic IP claimed at boot | The node is cattle and the volume is the pet. Spot interruptions, AMI or k3s upgrades and user-data changes all replace the node and keep the cluster. The `RequiresMountsFor` systemd guard stops k3s from ever starting on an empty disk. |
-| Network | Dedicated VPC, one public subnet, no NAT gateway, no VPC endpoints | A NAT gateway (~$32/mo) or interface endpoints (~$7/mo each) would cost more than the node. |
-| Operator access | SSM Session Manager: port-forward 6443 and shell | No SSH keys and no internet-facing API server. Access is authenticated and audited by AWS IAM. The security group allows only 80/443. |
-| Node IAM vs pods | IMDSv2 with hop limit 1 | Only host processes (the boot script) can use the node role. Pods can't reach instance metadata, so a compromised app can't read the SOPS key or attach volumes. (A `hostNetwork: true` pod could, so don't give apps host networking.) |
-| TLS | cert-manager, Let's Encrypt **HTTP-01** via Traefik | Needs no cloud credentials inside the cluster. DNS-01 (needed only for wildcard certificates) would mean exposing Route53 write access to pods, because k3s has no built-in IRSA or Pod Identity. A wildcard DNS record makes every `<app>.<domain>` resolve with no per-app DNS work. |
-| Ingress | Traefik (Helm, managed by Flux; k3s's bundled copy disabled) | Actively maintained, supports Ingress, its own CRDs and Gateway API. k3s ServiceLB binds 80/443 on the node, so no AWS load balancer is needed (an NLB is ~$16+/mo). |
-| Chart sources | OCI registries (`OCIRepository` + `chartRef`) | Avoids source-controller caching multi-megabyte Helm `index.yaml` files on a memory-constrained node. Versions are pinned exactly. |
-| Secrets | SOPS + age; private key in SSM Parameter Store (free tier) | Encrypted secrets live in git next to the app that uses them. A replacement node fetches the key at boot, and OpenTofu state never contains it. CI rejects plaintext `Secret`s. |
-| State | S3 (versioned, SSE, TLS-only, no public access), `use_lockfile` locking | It costs pennies. The state holds no secrets by design: the SOPS key and kubeconfig parameters are written outside OpenTofu. |
-| Storage | k3s `local-path` StorageClass on the data volume | Free, and survives node replacement because it is on the data volume. Backed up by the daily snapshots. |
-| Persistence safety | `prevent_destroy` on the data volume and state bucket | An accidental `tofu destroy` or a forced replacement can't take the cluster's data with it. |
+| Kubernetes distribution | Amazon EKS | AWS runs and patches a multi-zone control plane. This replaced an earlier single-node k3s design, which cost less but left the control plane, its data and recovery to us. |
+| Support policy | `STANDARD` | New clusters default to [`EXTENDED`](https://docs.aws.amazon.com/eks/latest/userguide/view-upgrade-policy.html), which adds $0.50/hour once a version leaves standard support. `STANDARD` upgrades the cluster automatically at that point instead. |
+| Node management | Managed node group, not EKS Auto Mode | [Managed node groups](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) already create, drain and replace nodes at no extra charge. Auto Mode adds a per-instance fee and [doesn't support small instances](https://docs.aws.amazon.com/eks/latest/userguide/automode-learn-instances.html). We give up automatic scaling and automatic add-on updates. |
+| Nodes | 3 × `t4g.small` (Graviton, 2 vCPU / 2 GiB), Spot, one per zone | See [Capacity](#capacity). Apps must ship arm64 or multi-arch images. CPU credits are `standard`, because T4g [defaults to unlimited](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances-unlimited-mode-concepts.html), which can bill extra. |
+| Node patching | Weekly EventBridge schedule calling [`UpdateNodegroupVersion`](https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupVersion.html) | EKS replaces nodes with the newest image but only when asked. The schedule's role can do nothing else. |
+| Network | Public subnets, no NAT gateway | A NAT gateway costs $0.045/hour (about $33/month) plus traffic. Nodes have public IPs, but their security group admits only the load balancer and the cluster. |
+| Load balancer | Network Load Balancer owned by OpenTofu, targeting Traefik NodePorts | No load balancer controller to run and upgrade, no AWS permissions inside the cluster, and DNS stays in one place. |
+| Client addresses | Proxy protocol, with client IP preservation off | With preservation on, a node [can't reach itself through the load balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-troubleshooting.html), which breaks cert-manager's self-check. Traefik trusts the protocol only from the VPC. |
+| Operator access | Public API endpoint limited to `api_allowed_cidrs`, with IAM login | No bastion or tunnel, and no stored cluster credentials. If your IP changes, update the variable. |
+| Node IAM vs pods | IMDSv2 with hop limit 1 | Ordinary pods can't use the node role. (A `hostNetwork: true` pod could, so don't give apps host networking.) Use EKS Pod Identity if an app needs AWS access. |
+| Network policies | Enforced by the [VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html) | Off by default on EKS, where policies are then accepted but ignored. |
+| TLS | cert-manager, Let's Encrypt **HTTP-01** via Traefik | Needs no cloud credentials inside the cluster. A wildcard DNS record makes every `<app>.<domain>` resolve with no per-app DNS work. |
+| IaC tool | OpenTofu | Open source (MPL-2.0), HCL, native S3 state locking (no DynamoDB). |
+| GitOps tool | Flux v2 (source, kustomize, helm and notification controllers only) | CNCF graduated, and decrypts SOPS natively. The image-automation controllers are left out to save memory and pod slots. |
+| Chart sources | OCI registries (`OCIRepository` + `chartRef`) | Avoids source-controller caching large Helm `index.yaml` files on small nodes. Versions are pinned exactly. |
+| Secrets | SOPS + age; private key in SSM Parameter Store | Encrypted secrets live in git next to the app that uses them. OpenTofu state never contains the key. CI rejects plaintext `Secret`s. |
+| State | S3 (versioned, SSE, TLS-only, no public access), `use_lockfile` locking | It costs pennies and holds no secrets by design. |
+
+## Capacity
+
+EKS limits pods per node by network interfaces:
+[`interfaces × (IPs per interface − 1) + 2`](https://awslabs.github.io/amazon-eks-ami/nodeadm/doc/examples/#defining-a-max-pods-expression).
+A `t4g.small` has [3 interfaces with 4 IPs each](https://docs.aws.amazon.com/ec2/latest/instancetypes/gp.html),
+so 11 pods. Each node reserves
+[`255 MiB + 11 MiB × max pods`](https://github.com/awslabs/amazon-eks-ami/blob/e7b9ad1/nodeadm/internal/kubelet/config.go#L466)
+and evicts pods below 100 MiB free.
+
+| | Per node | Three nodes | One node lost |
+| --- | --- | --- | --- |
+| Pod slots, after the two per-node pods (VPC CNI, kube-proxy) | 9 | 27 | 18 |
+| Memory for pods (nominal) | ~1.5 GiB | ~4.6 GiB | ~3.1 GiB |
+
+The platform needs about 12 to 13 of those slots: Flux 4, cert-manager 3, Traefik 2,
+CoreDNS 2 and metrics-server 1 to 2. **Pod slots run out before memory does.** To keep
+surviving the loss of a node, keep the total at 18 or fewer.
+
+Don't raise the limit to EKS's 110-pod maximum on these nodes: that would reserve 1,465 MiB
+of each node's 2 GiB. Add nodes or use a larger `instance_types` value.
 
 ## Costs
 
-Approximate us-east-1 prices. Check the current
-[EC2 Spot](https://aws.amazon.com/ec2/spot/pricing/) and
-[EBS](https://aws.amazon.com/ebs/pricing/) pricing pages for your region.
+us-east-1, 730 hours, checked 24 December 2026 against AWS's
+[EKS](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEKS/current/us-east-1/index.json),
+[load balancer](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSELB/current/us-east-1/index.json),
+[VPC](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-1/index.json),
+[Route53](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json) and
+EC2 price lists and its [Spot price page](https://aws.amazon.com/ec2/spot/pricing/).
 
-| Item | Monthly |
-| --- | --- |
-| `t4g.medium` Spot (about $0.010–0.014/h; On-Demand is $0.0336/h ≈ $24.50) | ~$7–10 |
-| Public IPv4 address (Elastic IP, $0.005/h) | $3.65 |
-| EBS gp3: 10 GiB root + 20 GiB data at $0.08/GiB | $2.40 |
-| Daily snapshots, 7 kept (incremental) | ~$0.50–1 |
-| Route53 hosted zone | $0.50 |
-| S3 state, SSM Parameter Store (standard), Session Manager, DLM, two Budgets | ~$0 |
-| Data transfer out (first 100 GB/month free) | ~$0 |
-| **Total** | **~$15–18** (On-Demand: ~$31–33) |
+| Item | Rate | Monthly |
+| --- | --- | --- |
+| EKS control plane | $0.10/hour | $73.00 |
+| 3 × `t4g.small` Spot (On-Demand: $0.0168/hour, $36.79) | $0.0068/hour | $14.89 |
+| 6 public IPv4 addresses (3 nodes, 3 load balancer) | $0.005/hour | $21.90 |
+| Network Load Balancer, before usage ($0.006 per capacity unit-hour) | $0.0225/hour | $16.43 |
+| 3 × 20 GiB gp3 | $0.08/GiB | $4.80 |
+| Route53 hosted zone | $0.50 | $0.50 |
+| **Total** | | **about $132** (On-Demand: about $153) |
 
 Set `budget_alert_email` to get an email at 80% of actual spend and at 100% of forecast
 spend.
 
 ## Known limitations
 
-- **Single point of failure.** Replacing the node (after a Spot interruption, an upgrade or
-  any user-data change) means roughly 3–6 minutes of downtime while the new instance
-  boots, re-attaches the volume and restarts pods.
-- **Spot interruptions** are rare for `t4g.medium` but do happen. If one pool lacks
-  capacity, the node can't launch until it returns: add similar types to
-  `instance_types`, or set `use_spot = false`.
-- **Single AZ.** The EBS volume is bound to one availability zone, so an AZ outage takes
-  the platform down until it is restored (or until you restore a snapshot into another
-  AZ).
-- **Snapshots are crash-consistent**, not application-consistent. Databases that need
-  point-in-time guarantees should also do their own logical backups.
-- **No observability stack yet.** Metrics-server is included (`kubectl top`); logs and
+- **Single-replica apps still have short gaps.** When a node goes, they restart on another
+  one. Run two replicas with a topology spread, as `apps/hello` does.
+- **Large pods don't fit.** Nothing over roughly 1.4 GiB can be scheduled.
+- **No persistent storage yet.** EKS has no storage driver until its EBS CSI add-on is
+  installed. See [Adding persistent storage](operations.md#adding-persistent-storage).
+- **No autoscaling.** Capacity is `node_count` × `instance_types`.
+- **No observability stack yet.** metrics-server is included (`kubectl top`); logs and
   metrics backends are future work.
-
-## Migrating to EKS
-
-What carries over unchanged: everything under `apps/`, the Flux tree layout, SOPS-encrypted
-secrets, cert-manager and the issuers.
-
-What changes:
-
-1. **IaC:** a new stack (an EKS cluster, managed node groups, the AWS Load Balancer
-   Controller and the EBS CSI driver via IRSA or Pod Identity) that creates the
-   `cluster-vars` ConfigMap and `sops-age` Secret and bootstraps Flux. Flux's own
-   `flux bootstrap` or the Terraform/OpenTofu Flux provider both work here.
-2. **Traefik:** its Service becomes an NLB (service annotations in the HelmRelease values).
-   DNS then points at the NLB instead of the Elastic IP.
-3. **Storage:** apps that request the default StorageClass get EBS gp3 instead of
-   local-path. Move data by restoring backups, not by moving volumes.
-4. **Cluster directory:** add `clusters/<new-cluster>/` pointing at the same
-   `infrastructure/` and `apps/` paths, run both clusters side by side, cut DNS over,
-   then retire this one.

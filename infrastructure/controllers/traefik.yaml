@@ -1,7 +1,6 @@
-# Traefik is the cluster's ingress controller (k3s's bundled copy is disabled
-# so that Flux owns it). Its LoadBalancer Service is served by k3s ServiceLB,
-# which binds ports 80/443 on the node's Elastic IP. On EKS, the same release
-# would get an NLB instead.
+# Traefik is the cluster's ingress controller. OpenTofu owns the Network Load
+# Balancer in front of it (infra/platform/loadbalancer.tf), which forwards
+# ports 80/443 to the fixed NodePorts below on every node.
 ---
 apiVersion: v1
 kind: Namespace
@@ -41,18 +40,43 @@ spec:
     remediation:
       retries: 3
   values:
+    # Two replicas on different nodes, so losing a node doesn't stop ingress.
+    deployment:
+      replicas: 2
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: traefik
+    podDisruptionBudget:
+      enabled: true
+      minAvailable: 1
+    service:
+      spec:
+        type: NodePort
     ingressClass:
       enabled: true
       isDefaultClass: true
       name: traefik
     ports:
+      # The load balancer speaks the proxy protocol to pass on the client's
+      # address. Trust it only from inside the VPC.
       web:
+        nodePort: 30080
+        proxyProtocol:
+          trustedIPs: ["${VPC_CIDR}"]
         http:
           redirections:
             entryPoint:
               to: websecure
               scheme: https
               permanent: true
+      websecure:
+        nodePort: 30443
+        proxyProtocol:
+          trustedIPs: ["${VPC_CIDR}"]
     resources:
       requests: { cpu: 50m, memory: 64Mi }
       limits: { memory: 256Mi }

@@ -15,8 +15,6 @@ for cmd in tofu kubectl kubeconform shellcheck; do
 done
 
 section() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
 
 # ---------------------------------------------------------------------------
 section "OpenTofu: formatting"
@@ -32,26 +30,7 @@ section "OpenTofu: tests (mocked AWS provider)"
 tofu -chdir=infra/platform test
 
 # ---------------------------------------------------------------------------
-section "Shell: node bootstrap script (rendered) and operator scripts"
-cat >"$tmp/render.tf" <<'EOF'
-output "user_data" {
-  value = templatefile(var.template, {
-    name = "pog", region = "us-east-1", public_ip = "203.0.113.10",
-    eip_allocation_id = "eipalloc-0123456789abcdef0", data_volume_id = "vol-0123456789abcdef0",
-    data_volume_serial = "vol0123456789abcdef0", k3s_version = "v1.37.3+k3s1",
-    domain = "example.com", acme_email = "ops@example.com",
-    git_repository_url = "https://github.com/example/repo", git_branch = "master",
-    cluster_path = "clusters/pog", ssm_param_sops_age_key = "/pog/flux/sops-age-key",
-    ssm_param_kubeconfig = "/pog/k3s/kubeconfig",
-  })
-}
-variable "template" { type = string }
-EOF
-tofu -chdir="$tmp" init -input=false >/dev/null
-tofu -chdir="$tmp" apply -auto-approve -input=false \
-  -var "template=$PWD/infra/platform/templates/user-data.sh.tftpl" >/dev/null
-tofu -chdir="$tmp" output -raw user_data >"$tmp/user-data.sh"
-shellcheck -s bash "$tmp/user-data.sh"
+section "Shell: operator scripts"
 shellcheck -x scripts/*.sh
 echo "shellcheck passed"
 

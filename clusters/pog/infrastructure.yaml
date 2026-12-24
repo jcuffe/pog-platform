@@ -2,8 +2,8 @@
 #   infra-controllers -> infra-configs -> apps (see apps.yaml)
 #
 # ${VARS} in manifests are substituted from the flux-system/cluster-vars
-# ConfigMap, which the node's bootstrap script writes from OpenTofu values
-# (DOMAIN, ACME_EMAIL, CLUSTER_NAME, PUBLIC_IP, AWS_REGION).
+# ConfigMap, which scripts/bootstrap-flux.sh writes from OpenTofu values
+# (DOMAIN, ACME_EMAIL, CLUSTER_NAME, AWS_REGION, VPC_CIDR).
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
