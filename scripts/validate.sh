@@ -43,6 +43,14 @@ kubeconform_args=(
   -schema-location "$schema_location/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json"
 )
 
+# Stand-ins for the cluster-vars that Flux substitutes, because schemas check
+# the final values (a hostname can't contain "${DOMAIN}").
+# shellcheck disable=SC2016 # literal ${VARS}, not shell expansions
+substitute() {
+  sed -e 's/${DOMAIN}/example.com/g' -e 's/${ACME_EMAIL}/admin@example.com/g' \
+    -e 's/${CLUSTER_NAME}/pog/g' -e 's/${AWS_REGION}/us-east-1/g' -e 's|${VPC_CIDR}|10.0.0.0/16|g'
+}
+
 # Directories with a kustomization.yaml are built (as Flux would) and the
 # output validated; Flux Kustomization files under clusters/ are validated
 # as-is (Flux generates the kustomization for clusters/<name> itself).
@@ -50,7 +58,7 @@ find . -name kustomization.yaml -not -path './.git/*' -print0 | sort -z |
   while IFS= read -r -d '' k; do
     dir=$(dirname "$k")
     echo "-- $dir"
-    kubectl kustomize "$dir" | kubeconform "${kubeconform_args[@]}" -
+    kubectl kustomize "$dir" | substitute | kubeconform "${kubeconform_args[@]}" -
   done
 find clusters -maxdepth 2 -name '*.yaml' -not -path '*/flux-system/*' -print0 |
   xargs -0 kubeconform "${kubeconform_args[@]}"

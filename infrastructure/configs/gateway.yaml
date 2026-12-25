@@ -1,0 +1,54 @@
+# The platform's public entry point. Each app has its own HTTPS listener, which
+# gives it a hostname and a certificate, and which only that app's namespace can
+# attach routes to. To publish a new app, copy the `hello` listener.
+#
+# Listener ports are Traefik's internal ports (8000 and 8443), not the public
+# ones: the load balancer maps 80 and 443 to them.
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: traefik
+  annotations:
+    # cert-manager creates a certificate for each HTTPS listener below.
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+spec:
+  gatewayClassName: traefik
+  listeners:
+    # Only for the redirect to HTTPS and cert-manager's challenges.
+    - name: http
+      port: 8000
+      protocol: HTTP
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: hello
+      port: 8443
+      protocol: HTTPS
+      hostname: "hello.${DOMAIN}"
+      tls:
+        certificateRefs:
+          - name: hello-tls
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchLabels:
+              kubernetes.io/metadata.name: hello
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: redirect-to-https
+  namespace: traefik
+spec:
+  parentRefs:
+    - name: public
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301

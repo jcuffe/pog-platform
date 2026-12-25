@@ -1,4 +1,5 @@
-# cert-manager issues Let's Encrypt certificates for Ingress hosts.
+# cert-manager issues a Let's Encrypt certificate for each HTTPS listener of the
+# Gateway (infrastructure/configs/gateway.yaml).
 # Charts come from OCI registries: unlike classic Helm repositories,
 # source-controller doesn't have to cache a multi-megabyte index.yaml, which
 # matters on 2 GiB nodes.
@@ -39,6 +40,11 @@ spec:
     remediation:
       retries: 3
   values:
+    config:
+      apiVersion: controller.config.cert-manager.io/v1alpha1
+      kind: ControllerConfiguration
+      gatewayAPI:
+        enabled: true
     crds:
       enabled: true
       keep: true # Removing the release must never delete every Certificate in the cluster.

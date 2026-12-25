@@ -1,9 +1,44 @@
 # Platform layer, reconciled in order:
-#   infra-controllers -> infra-configs -> apps (see apps.yaml)
+#   gateway-api-crds -> infra-controllers -> infra-configs -> apps (see apps.yaml)
 #
 # ${VARS} in manifests are substituted from the flux-system/cluster-vars
 # ConfigMap, which scripts/bootstrap-flux.sh writes from OpenTofu values
 # (DOMAIN, ACME_EMAIL, CLUSTER_NAME, AWS_REGION, VPC_CIDR).
+---
+# The Gateway API's resource definitions (standard channel). Traefik and
+# cert-manager only start watching Gateways if these exist first.
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: GitRepository
+metadata:
+  name: gateway-api
+  namespace: flux-system
+spec:
+  interval: 12h
+  url: https://github.com/kubernetes-sigs/gateway-api
+  ref:
+    tag: v1.7.1
+  # Keep only the CRDs, so the artifact stays small.
+  ignore: |
+    /*
+    !/config/
+    /config/*
+    !/config/crd/
+---
+apiVersion: kustomize.toolkit.fluxcd.io/v1
+kind: Kustomization
+metadata:
+  name: gateway-api-crds
+  namespace: flux-system
+spec:
+  interval: 1h
+  retryInterval: 1m
+  timeout: 5m
+  sourceRef:
+    kind: GitRepository
+    name: gateway-api
+  path: ./config/crd
+  prune: false # Deleting a CRD would delete every Gateway and route in the cluster.
+  wait: true
 ---
 apiVersion: kustomize.toolkit.fluxcd.io/v1
 kind: Kustomization
@@ -11,6 +46,8 @@ metadata:
   name: infra-controllers
   namespace: flux-system
 spec:
+  dependsOn:
+    - name: gateway-api-crds
   interval: 1h
   retryInterval: 1m
   timeout: 10m

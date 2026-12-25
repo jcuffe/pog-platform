@@ -8,7 +8,8 @@ A Kubernetes platform on AWS for running our web applications.
 - **Infrastructure as code:** [OpenTofu](https://opentofu.org) creates every AWS resource,
   from the state bucket to the load balancer and DNS.
 - **GitOps:** [Flux](https://fluxcd.io) reconciles everything inside the cluster from this
-  repository: ingress ([Traefik](https://traefik.io)), TLS
+  repository: the [Gateway API](https://gateway-api.sigs.k8s.io)
+  ([Traefik](https://traefik.io)), TLS
   ([cert-manager](https://cert-manager.io) + Let's Encrypt), and the apps. Secrets are
   committed encrypted with [SOPS](https://getsops.io) + age.
 
@@ -46,17 +47,15 @@ flowchart LR
 | `infra/platform/` | VPC, EKS cluster and add-ons, node group, load balancer, IAM, Route53, node patching, budget | `tofu` |
 | `clusters/pog/` | Flux entry point for this cluster: Flux itself plus the reconciliation order | Flux |
 | `infrastructure/controllers/` | Traefik and cert-manager Helm releases | Flux |
-| `infrastructure/configs/` | Let's Encrypt `ClusterIssuer`s | Flux |
+| `infrastructure/configs/` | The public `Gateway` (one listener per app) and Let's Encrypt `ClusterIssuer`s | Flux |
 | `apps/` | Applications, one directory each (`hello` is the example) | Flux |
 | `scripts/` | Operator helpers: Flux bootstrap, kubeconfig, SOPS key setup, validation | you |
-| `docs/` | [Architecture & decisions](docs/architecture.md), [operations runbook](docs/operations.md) | |
+| `docs/` | [AWS account setup](docs/aws-account.md), [architecture & decisions](docs/architecture.md), [operations runbook](docs/operations.md) | |
 
 ## Prerequisites
 
-- An AWS account and AWS CLI v2 credentials with admin-level access. EC2 marks only
-  [some instance types](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html)
-  as Free Tier eligible, so check `instance_types` against that list if the account is on
-  the Free plan.
+- An AWS account and AWS CLI access as an administrator:
+  [setting up the AWS account](docs/aws-account.md) covers both, and what is free.
 - **An EC2 quota increase, requested early.** Three `t4g.small` nodes use 6 vCPUs, and the
   [default Spot quota is 5](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html).
   Ask for 20, which also covers the extra nodes during updates:
@@ -70,7 +69,7 @@ flowchart LR
 
 ## Bootstrap (first time)
 
-**0. Merge this repository into `master`.** Flux tracks that branch.
+**0. Merge this repository into `main`.** Flux tracks that branch.
 
 **1. Create the state bucket.**
 
@@ -165,7 +164,7 @@ deploying apps, managing secrets, upgrades and troubleshooting.
 ## Validation
 
 `scripts/validate.sh` runs without AWS credentials, and CI runs it on every pull request and
-every push to `master` (`.github/workflows/validate.yaml`). It checks:
+every push to `main` (`.github/workflows/validate.yaml`). It checks:
 
 - OpenTofu formatting and validation
 - OpenTofu tests against a mocked AWS provider. These pin the security, cost and

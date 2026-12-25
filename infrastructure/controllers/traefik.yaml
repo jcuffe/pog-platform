@@ -1,4 +1,5 @@
-# Traefik is the cluster's ingress controller. OpenTofu owns the Network Load
+# Traefik implements the Gateway API: it serves the Gateway in
+# infrastructure/configs/gateway.yaml and the HTTPRoutes of each app. OpenTofu owns the Network Load
 # Balancer in front of it (infra/platform/loadbalancer.tf), which forwards
 # ports 80/443 to the fixed NodePorts below on every node.
 ---
@@ -56,10 +57,23 @@ spec:
     service:
       spec:
         type: NodePort
+    providers:
+      kubernetesGateway:
+        enabled: true
+        statusAddress:
+          hostname: "${DOMAIN}" # points at the load balancer
+          service:
+            enabled: false
+      kubernetesIngress:
+        enabled: false
+      kubernetesCRD:
+        safeNaming: true # recommended by Traefik for new installs
     ingressClass:
-      enabled: true
-      isDefaultClass: true
+      enabled: false
+    gatewayClass:
       name: traefik
+    gateway:
+      enabled: false # ours is in infrastructure/configs/gateway.yaml
     ports:
       # The load balancer speaks the proxy protocol to pass on the client's
       # address. Trust it only from inside the VPC.
@@ -67,12 +81,6 @@ spec:
         nodePort: 30080
         proxyProtocol:
           trustedIPs: ["${VPC_CIDR}"]
-        http:
-          redirections:
-            entryPoint:
-              to: websecure
-              scheme: https
-              permanent: true
       websecure:
         nodePort: 30443
         proxyProtocol:

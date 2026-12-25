@@ -33,9 +33,10 @@ kubectl debug node/NODE_NAME -it --image=public.ecr.aws/amazonlinux/amazonlinux:
 1. Copy the example: `cp -r apps/hello apps/myapp`. Rename the resources and namespace,
    and set the image.
 2. Add `- myapp` to `apps/kustomization.yaml`.
-3. Expose it with an Ingress for `myapp.${DOMAIN}` and the annotation
-   `cert-manager.io/cluster-issuer: letsencrypt-prod`. The wildcard DNS record already
-   resolves the name, and cert-manager fetches a certificate on its own.
+3. Give it a hostname: in `infrastructure/configs/gateway.yaml`, copy the `hello` listener
+   and change its name, `hostname`, certificate name and namespace label. In the app's
+   `route.yaml`, set `sectionName` to the listener's name and `hostnames` to match. DNS
+   already resolves every name under the domain, and cert-manager fetches the certificate.
 4. Commit and push. Flux applies it within about a minute. To apply it immediately:
 
    ```bash
@@ -117,6 +118,7 @@ in-cluster Secret with `scripts/bootstrap-flux.sh`, then drop the old recipient.
 | **EKS add-ons** | [EKS never updates them by itself](https://docs.aws.amazon.com/eks/latest/userguide/updating-an-add-on.html). Set versions in `addon_versions` and run `tofu apply`; the command below lists them. | Rolling restart |
 | **Flux** | With the new `flux` CLI: `flux install --export --components=source-controller,kustomize-controller,helm-controller,notification-controller > clusters/pog/flux-system/gotk-components.yaml`, then commit. Flux upgrades itself. | Brief controller restart; apps keep running |
 | **Traefik / cert-manager** | Bump `ref.tag` in the `OCIRepository` (`infrastructure/controllers/*.yaml`) after reading the chart's release notes. | Rolling restart |
+| **Gateway API** | Bump the `gateway-api` tag in `clusters/pog/infrastructure.yaml`, to a version that both Traefik and cert-manager support. | None |
 | **AWS provider** | `tofu -chdir=infra/platform init -upgrade`, then commit `.terraform.lock.hcl` (likewise in `infra/bootstrap`). | None |
 
 ```bash
@@ -177,6 +179,7 @@ issued again, so repeated rebuilds can hit Let's Encrypt's production rate limit
 | Flux not applying changes | `flux get all -A`, `flux events -A`, `flux logs --level=error` |
 | `infra-configs`/`apps` fail with *secret sops-age not found* | Run `scripts/bootstrap-flux.sh` again. |
 | Site unreachable | Target health: `aws elbv2 describe-target-health --target-group-arn ARN`. Unhealthy targets mean Traefik isn't running or its NodePorts don't match `loadbalancer.tf`. |
+| App returns 404 | `kubectl describe httproute -n myapp`. `NotAllowedByListeners` means the namespace label doesn't match the app's listener in `gateway.yaml`. |
 | No HTTPS certificate | `kubectl get certificate,certificaterequest,order,challenge -A`, then `kubectl describe challenge -A`. The usual cause is DNS not delegated yet (`dig hello.<domain>` must return the load balancer's addresses). |
 
 ## Recovering bootstrap state

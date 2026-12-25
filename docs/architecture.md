@@ -23,11 +23,12 @@ operator --scripts/bootstrap-flux.sh--> cluster:
   cluster-vars ConfigMap (from OpenTofu outputs) + sops-age Secret (from SSM)
   → kubectl apply clusters/pog/flux-system  (Flux now owns the cluster)
 
-Flux (from git, master branch):
+Flux (from git, main branch):
   clusters/pog/flux-system   Flux's own manifests (Flux upgrades itself from git)
-  infra-controllers          Traefik, cert-manager           (Helm, OCI charts)
-  └► infra-configs           Let's Encrypt ClusterIssuers    (SOPS-decrypted, vars substituted)
-     └► apps                 apps/*                           (SOPS-decrypted, vars substituted)
+  gateway-api-crds           Gateway API definitions         (from kubernetes-sigs/gateway-api)
+  └► infra-controllers       Traefik, cert-manager           (Helm, OCI charts)
+     └► infra-configs        Gateway, ClusterIssuers         (SOPS-decrypted, vars substituted)
+        └► apps              apps/*                          (SOPS-decrypted, vars substituted)
 ```
 
 ### The IaC ↔ GitOps contract
@@ -54,6 +55,7 @@ NodePorts must match `ingress_ports` in `infra/platform/loadbalancer.tf`.
 | Operator access | Public API endpoint limited to `api_allowed_cidrs`, with IAM login | No bastion or tunnel, and no stored cluster credentials. If your IP changes, update the variable. |
 | Node IAM vs pods | IMDSv2 with hop limit 1 | Ordinary pods can't use the node role. (A `hostNetwork: true` pod could, so don't give apps host networking.) Use EKS Pod Identity if an app needs AWS access. |
 | Network policies | Enforced by the [VPC CNI](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html) | Off by default on EKS, where policies are then accepted but ignored. |
+| Traffic routing | [Gateway API](https://github.com/kubernetes-sigs/gateway-api) (standard channel), implemented by Traefik | The successor to Ingress, and portable: another implementation can replace Traefik without rewriting apps. Each app has its own HTTPS listener that only its namespace can use, so apps can't take each other's hostnames. The cost is one listener to add per app. [rust-web-server (rws)](https://github.com/bohdaq/rust-web-server) was considered: it is faster in its own benchmark, but its Gateway API support dates from October 2026, and it has one main author and no independent audit. |
 | TLS | cert-manager, Let's Encrypt **HTTP-01** via Traefik | Needs no cloud credentials inside the cluster. A wildcard DNS record makes every `<app>.<domain>` resolve with no per-app DNS work. |
 | IaC tool | OpenTofu | Open source (MPL-2.0), HCL, native S3 state locking (no DynamoDB). |
 | GitOps tool | Flux v2 (source, kustomize, helm and notification controllers only) | CNCF graduated, and decrypts SOPS natively. The image-automation controllers are left out to save memory and pod slots. |
