@@ -86,8 +86,13 @@ run "cost_defaults" {
   }
 
   assert {
-    condition     = aws_eks_node_group.this.capacity_type == "SPOT" && tolist(aws_eks_node_group.this.instance_types) == tolist(["t4g.small"]) && aws_eks_node_group.this.scaling_config[0].max_size == 3
-    error_message = "The default is three t4g.small Spot nodes."
+    condition     = { for k, g in local.node_groups : k => [g.capacity_type, g.scaling_config[0].max_size, join(",", g.instance_types)] } == { on_demand = ["ON_DEMAND", 1, "t4g.small"], spot = ["SPOT", 2, "t4g.small"] }
+    error_message = "The default is one On-Demand t4g.small (free trial) and two on Spot."
+  }
+
+  assert {
+    condition     = alltrue([for g in local.node_groups : g.update_config[0].update_strategy == "MINIMAL"])
+    error_message = "Updates must fit in the default quota of 5 vCPUs each for On-Demand and Spot."
   }
 
   assert {
@@ -120,6 +125,20 @@ run "high_availability" {
   }
 }
 
+run "one_node_per_zone" {
+  command = plan
+
+  assert {
+    condition     = local.on_demand_zones == tolist(["us-east-1a"]) && local.spot_zones == tolist(["us-east-1c", "us-east-1d"])
+    error_message = "The two node groups must use different zones, so the three nodes cover three zones."
+  }
+
+  assert {
+    condition     = toset(keys(aws_autoscaling_attachment.ingress)) == toset(["on_demand-http", "on_demand-https", "spot-http", "spot-https"])
+    error_message = "Both node groups must receive traffic on both ports."
+  }
+}
+
 run "ingress_works_from_inside_the_cluster" {
   command = plan
 
@@ -129,16 +148,21 @@ run "ingress_works_from_inside_the_cluster" {
   }
 }
 
-run "node_patching_targets_the_node_group" {
+run "node_patching_targets_each_node_group" {
   command = plan
 
   assert {
-    condition     = jsondecode(aws_scheduler_schedule.node_patching.target[0].input) == { ClusterName = "pog", NodegroupName = "pog-nodes" }
-    error_message = "The patch schedule must update this cluster's node group."
+    condition     = { for k, s in aws_scheduler_schedule.node_patching : k => jsondecode(s.target[0].input).NodegroupName } == { on_demand = "pog-on-demand", spot = "pog-spot" }
+    error_message = "Each node group needs its own patch schedule."
   }
 
   assert {
-    condition     = aws_scheduler_schedule.node_patching.target[0].arn == "arn:aws:scheduler:::aws-sdk:eks:updateNodegroupVersion"
+    condition     = length(distinct([for s in aws_scheduler_schedule.node_patching : s.schedule_expression])) == 2
+    error_message = "The groups must not be patched at the same time."
+  }
+
+  assert {
+    condition     = alltrue([for s in aws_scheduler_schedule.node_patching : s.target[0].arn == "arn:aws:scheduler:::aws-sdk:eks:updateNodegroupVersion"])
     error_message = "The patch schedule must call eks:UpdateNodegroupVersion."
   }
 }
@@ -147,13 +171,14 @@ run "on_demand_and_budget" {
   command = plan
 
   variables {
-    use_spot           = false
-    budget_alert_email = "ops@example.com"
+    on_demand_node_count = 3
+    spot_node_count      = 0
+    budget_alert_email   = "ops@example.com"
   }
 
   assert {
-    condition     = aws_eks_node_group.this.capacity_type == "ON_DEMAND" && length(aws_iam_service_linked_role.spot) == 0
-    error_message = "use_spot = false must launch On-Demand capacity and skip the Spot role."
+    condition     = keys(local.node_groups) == ["on_demand"] && length(local.on_demand_zones) == 3 && length(aws_iam_service_linked_role.spot) == 0
+    error_message = "Without Spot, On-Demand must cover all zones and the Spot role must be skipped."
   }
 
   assert {
@@ -170,4 +195,29 @@ run "api_cidrs_cannot_be_empty" {
   }
 
   expect_failures = [var.api_allowed_cidrs]
+}
+
+run "all_spot_covers_every_zone" {
+  command = plan
+
+  variables {
+    on_demand_node_count = 0
+    spot_node_count      = 3
+  }
+
+  assert {
+    condition     = keys(local.node_groups) == ["spot"] && length(local.spot_zones) == 3
+    error_message = "With no On-Demand nodes, Spot must cover all zones."
+  }
+}
+
+run "at_least_one_node" {
+  command = plan
+
+  variables {
+    on_demand_node_count = 0
+    spot_node_count      = 0
+  }
+
+  expect_failures = [var.on_demand_node_count]
 }

@@ -107,8 +107,11 @@ resource "aws_lb_listener" "ingress" {
 
 # Registers every current and future node with the load balancer.
 resource "aws_autoscaling_attachment" "ingress" {
-  for_each = local.ingress_ports
+  for_each = {
+    for pair in setproduct(keys(local.node_groups), keys(local.ingress_ports)) :
+    "${pair[0]}-${pair[1]}" => { group = pair[0], port = pair[1] }
+  }
 
-  autoscaling_group_name = aws_eks_node_group.this.resources[0].autoscaling_groups[0].name
-  lb_target_group_arn    = aws_lb_target_group.ingress[each.key].arn
+  autoscaling_group_name = local.node_groups[each.value.group].resources[0].autoscaling_groups[0].name
+  lb_target_group_arn    = aws_lb_target_group.ingress[each.value.port].arn
 }

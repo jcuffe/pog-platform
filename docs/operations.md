@@ -113,7 +113,7 @@ in-cluster Secret with `scripts/bootstrap-flux.sh`, then drop the old recipient.
 
 | What | How | Impact |
 | --- | --- | --- |
-| **Node OS patches** | Automatic, on `node_patch_schedule` (Tuesdays 09:00 UTC). | Nodes are replaced one at a time |
+| **Node OS patches** | Automatic, on `node_patch_schedules` (09:00 UTC: On-Demand on Tuesdays, Spot on Wednesdays). | Nodes are replaced one at a time |
 | **Kubernetes** | Bump `kubernetes_version` one minor version at a time, then `tofu apply`. This upgrades the control plane, then the nodes. Update the add-ons afterwards. | Nodes are replaced |
 | **EKS add-ons** | [EKS never updates them by itself](https://docs.aws.amazon.com/eks/latest/userguide/updating-an-add-on.html). Set versions in `addon_versions` and run `tofu apply`; the command below lists them. | Rolling restart |
 | **Flux** | With the new `flux` CLI: `flux install --export --components=source-controller,kustomize-controller,helm-controller,notification-controller > clusters/pog/flux-system/gotk-components.yaml`, then commit. Flux upgrades itself. | Brief controller restart; apps keep running |
@@ -133,18 +133,24 @@ that date.
 **Check that patching works** after the first scheduled run:
 
 ```bash
-aws eks list-updates --name pog --nodegroup-name pog-nodes
+aws eks list-updates --name pog --nodegroup-name pog-on-demand
 ```
 
-**Quota during updates.** By default, EKS adds
-[up to two nodes per zone](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)
-before removing old ones: up to 9 small nodes, or 18 vCPUs. If your quota is lower, set
-`node_update_strategy = "MINIMAL"`, which replaces nodes without adding any, at the cost of
-brief downtime.
+```bash
+aws eks list-updates --name pog --nodegroup-name pog-spot
+```
 
-**Changing capacity.** Edit `node_count` or `instance_types` and run `tofu apply`. Changing
-the instance type or `use_spot` replaces the whole node group, so expect an outage of
-several minutes.
+**Two nodes during updates.** Each update removes a node before adding its replacement, so
+the platform runs on two nodes for a few minutes. That fits the default EC2 quotas. With
+higher quotas, `node_update_strategy = "DEFAULT"` adds
+[up to two nodes per zone](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)
+first: up to 12 Spot vCPUs and 6 On-Demand. The extra On-Demand hours can exceed the free
+trial, which covers one node.
+
+**Changing capacity.** Edit `on_demand_node_count`, `spot_node_count` or `instance_types`
+and run `tofu apply`. Changing the instance type, or the number of On-Demand nodes (which
+moves the groups to different zones), replaces node groups, so expect an outage of several
+minutes.
 
 ## Adding persistent storage
 
@@ -173,9 +179,9 @@ issued again, so repeated rebuilds can hit Let's Encrypt's production rate limit
 | --- | --- |
 | `kubectl` times out | Your IP isn't in `api_allowed_cidrs` (`curl https://checkip.amazonaws.com`). |
 | `kubectl` says unauthorized | `aws sts get-caller-identity`: it must be the identity that created the cluster, or one with an access entry. |
-| Node group stuck creating | `aws eks describe-nodegroup --cluster-name pog --nodegroup-name pog-nodes --query nodegroup.health`. Usual causes: the vCPU quota, or no Spot capacity (add `instance_types` or set `use_spot = false`). |
+| Node group stuck creating | `aws eks describe-nodegroup --cluster-name pog --nodegroup-name pog-spot --query nodegroup.health`. Usual causes: the vCPU quota, or no Spot capacity (add `instance_types` or set `on_demand_node_count = 3` and `spot_node_count = 0`, which needs 6 On-Demand vCPUs). |
 | `tofu apply` fails because the Spot role already exists | Set `create_spot_service_linked_role = false`. |
-| Pods stuck `Pending` | `kubectl describe pod`. *Too many pods* means the nodes are out of pod slots: raise `node_count`. |
+| Pods stuck `Pending` | `kubectl describe pod`. *Too many pods* means the nodes are out of pod slots: raise `spot_node_count`. |
 | Flux not applying changes | `flux get all -A`, `flux events -A`, `flux logs --level=error` |
 | `infra-configs`/`apps` fail with *secret sops-age not found* | Run `scripts/bootstrap-flux.sh` again. |
 | Site unreachable | Target health: `aws elbv2 describe-target-health --target-group-arn ARN`. Unhealthy targets mean Traefik isn't running or its NodePorts don't match `loadbalancer.tf`. |

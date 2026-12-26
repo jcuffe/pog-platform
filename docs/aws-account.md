@@ -9,7 +9,7 @@ the linked pages on 25 December 2026.
 | Offer | Applies to us? | Worth |
 | --- | --- | --- |
 | [New-customer credits](https://aws.amazon.com/free/free-tier-faqs/): $100, plus up to $100 for activities | **Probably not.** AWS excludes anyone who "has an existing AWS account or has previously had one", and gives credits for [one account only](https://aws.amazon.com/free/terms/). | Up to $200, once |
-| [`t4g.small` free trial](https://aws.amazon.com/ec2/faqs/): 750 hours a month until 31 December 2027 | Yes, for new and existing customers. It covers **On-Demand** hours, not Spot, and is shared across an AWS Organization. | One node: $12.26/month at On-Demand prices |
+| [`t4g.small` free trial](https://aws.amazon.com/ec2/faqs/): 750 hours a month until 31 December 2027 | Yes, for new and existing customers. It covers **On-Demand** hours, not Spot, and is shared across an AWS Organization. | One node: $12.26/month. The platform's On-Demand node uses it |
 | [AWS Activate Founders](https://aws.amazon.com/startups/credits) credits | Only if the organization is a self-funded startup under 10 years old that hasn't had Activate credits. Needs a Paid plan account; the answer takes 5–10 business days. | $1,000 to start |
 
 AWS's pages don't say whether a separate legal entity counts as a new customer when its
@@ -96,13 +96,15 @@ aws sts get-caller-identity
    aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query Quota.Value
    ```
 
-4. Request the increase described in the [prerequisites](../README.md#prerequisites) the
-   same day. Approval time is AWS's to decide and is the likeliest thing to delay a launch.
+   The platform needs at least 4 Spot and 2 On-Demand. If either is lower, request an
+   increase and wait for it before provisioning.
+
+4. Request the Spot increase in the [prerequisites](../README.md#prerequisites) either way.
 
 ## 5. Provision
 
 Follow the [bootstrap steps](../README.md#bootstrap-first-time). Charges start when the
-cluster is created, at about $0.18 an hour. Set `budget_alert_email` in `terraform.tfvars`
+cluster is created, at about $0.17 an hour. Set `budget_alert_email` in `terraform.tfvars`
 so that AWS emails you before spending passes the budget.
 
 To stop the charges after a trial run, use

@@ -80,14 +80,30 @@ variable "addon_versions" {
 # Nodes
 # ---------------------------------------------------------------------------
 
-variable "node_count" {
-  description = "Number of nodes. Three small nodes can lose any one and still have pod slots for the whole platform."
+variable "on_demand_node_count" {
+  description = "Nodes that AWS can't reclaim. AWS's free trial covers one t4g.small running all month, until 31 December 2027."
   type        = number
-  default     = 3
+  default     = 1
+
+  validation {
+    condition     = var.on_demand_node_count >= 0 && var.on_demand_node_count + var.spot_node_count >= 1
+    error_message = "The cluster needs at least one node."
+  }
+}
+
+variable "spot_node_count" {
+  description = "Nodes on Spot capacity, which is cheaper but can be reclaimed at two minutes' notice. Three small nodes in total can lose any one and still have pod slots for the whole platform."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.spot_node_count >= 0
+    error_message = "spot_node_count can't be negative."
+  }
 }
 
 variable "instance_types" {
-  description = "Instance types the node group may launch. All must match `architecture` and should have the same size. More types give Spot more capacity to draw on."
+  description = "Instance types the node groups may launch. All must match `architecture` and should have the same size. More types give Spot more capacity to draw on."
   type        = list(string)
   default     = ["t4g.small"]
 
@@ -106,12 +122,6 @@ variable "architecture" {
     condition     = contains(["arm64", "amd64"], var.architecture)
     error_message = "architecture must be \"arm64\" or \"amd64\"."
   }
-}
-
-variable "use_spot" {
-  description = "Run nodes on Spot capacity, which is cheaper but can be reclaimed at two minutes' notice. Changing this replaces the node group."
-  type        = bool
-  default     = true
 }
 
 variable "create_spot_service_linked_role" {
@@ -138,9 +148,9 @@ variable "node_volume_size" {
 }
 
 variable "node_update_strategy" {
-  description = "\"DEFAULT\" adds new nodes before removing old ones, up to two per zone, and needs EC2 quota for them. \"MINIMAL\" removes first, so it needs no extra quota but causes brief downtime."
+  description = "\"MINIMAL\" removes a node before replacing it, so it fits in a new account's EC2 quota. \"DEFAULT\" adds up to two nodes per zone first, which needs a higher quota and can use up the free trial hours."
   type        = string
-  default     = "DEFAULT"
+  default     = "MINIMAL"
 
   validation {
     condition     = contains(["DEFAULT", "MINIMAL"], var.node_update_strategy)
@@ -148,10 +158,13 @@ variable "node_update_strategy" {
   }
 }
 
-variable "node_patch_schedule" {
-  description = "When nodes move to the latest patched image, as an EventBridge Scheduler expression in UTC."
-  type        = string
-  default     = "cron(0 9 ? * TUE *)"
+variable "node_patch_schedules" {
+  description = "When each node group moves to the latest patched image, as EventBridge Scheduler expressions in UTC. Keep them apart, so only one node is out at a time."
+  type        = object({ on_demand = string, spot = string })
+  default = {
+    on_demand = "cron(0 9 ? * TUE *)"
+    spot      = "cron(0 9 ? * WED *)"
+  }
 }
 
 variable "vpc_cidr" {

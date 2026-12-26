@@ -11,9 +11,9 @@ api_allowed_cidrs = ["203.0.113.4/32"]
 # region             = "us-east-1"
 # availability_zones = ["us-east-1a", "us-east-1b", "us-east-1c"] # pin after the first apply
 # kubernetes_version = "1.37"
-# node_count         = 3
+# on_demand_node_count = 1
+# spot_node_count      = 2
 # instance_types     = ["t4g.small"]
-# use_spot           = true
 # create_spot_service_linked_role = true # false if the account already has it
 
 # budget_alert_email = "you@example.com"

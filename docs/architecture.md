@@ -14,7 +14,7 @@
 ```
 operator --tofu apply--> AWS:  VPC ─ 3 public subnets (one per zone, no NAT)
                                EKS control plane + add-ons (VPC CNI, kube-proxy, CoreDNS, metrics-server)
-                               managed node group: 3 × t4g.small Spot
+                               managed node groups: t4g.small, 1 On-Demand + 2 Spot
                                NLB :80/:443 ─► NodePorts 30080/30443 on every node
                                Route53 zone: apex + *.domain → NLB
                                EventBridge schedule: weekly node patching
@@ -47,7 +47,7 @@ NodePorts must match `ingress_ports` in `infra/platform/loadbalancer.tf`.
 | Kubernetes distribution | Amazon EKS | AWS runs and patches a multi-zone control plane. This replaced an earlier single-node k3s design, which cost less but left the control plane, its data and recovery to us. |
 | Support policy | `STANDARD` | New clusters default to [`EXTENDED`](https://docs.aws.amazon.com/eks/latest/userguide/view-upgrade-policy.html), which adds $0.50/hour once a version leaves standard support. `STANDARD` upgrades the cluster automatically at that point instead. |
 | Node management | Managed node group, not EKS Auto Mode | [Managed node groups](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) already create, drain and replace nodes at no extra charge. Auto Mode adds a per-instance fee and [doesn't support small instances](https://docs.aws.amazon.com/eks/latest/userguide/automode-learn-instances.html). We give up automatic scaling and automatic add-on updates. |
-| Nodes | 3 × `t4g.small` (Graviton, 2 vCPU / 2 GiB), Spot, one per zone | See [Capacity](#capacity). Apps must ship arm64 or multi-arch images. CPU credits are `standard`, because T4g [defaults to unlimited](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances-unlimited-mode-concepts.html), which can bill extra. |
+| Nodes | 3 × `t4g.small` (Graviton, 2 vCPU / 2 GiB), one per zone: 1 On-Demand, 2 Spot | See [Capacity](#capacity). AWS's [free trial](https://aws.amazon.com/ec2/faqs/) covers the On-Demand node until 31 December 2027, and AWS can't reclaim it as it can Spot. This also fits the default quotas of 5 vCPUs each. Apps must ship arm64 or multi-arch images. CPU credits are `standard`, because T4g [defaults to unlimited](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances-unlimited-mode-concepts.html), which can bill extra. |
 | Node patching | Weekly EventBridge schedule calling [`UpdateNodegroupVersion`](https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupVersion.html) | EKS replaces nodes with the newest image but only when asked. The schedule's role can do nothing else. |
 | Network | Public subnets, no NAT gateway | A NAT gateway costs $0.045/hour (about $33/month) plus traffic. Nodes have public IPs, but their security group admits only the load balancer and the cluster. |
 | Load balancer | Network Load Balancer owned by OpenTofu, targeting Traefik NodePorts | No load balancer controller to run and upgrade, no AWS permissions inside the cluster, and DNS stays in one place. |
@@ -96,12 +96,13 @@ EC2 price lists and its [Spot price page](https://aws.amazon.com/ec2/spot/pricin
 | Item | Rate | Monthly |
 | --- | --- | --- |
 | EKS control plane | $0.10/hour | $73.00 |
-| 3 × `t4g.small` Spot (On-Demand: $0.0168/hour, $36.79) | $0.0068/hour | $14.89 |
+| 1 × `t4g.small` On-Demand, in the free trial (then $0.0168/hour, $12.26) | $0 | $0.00 |
+| 2 × `t4g.small` Spot | $0.0068/hour | $9.93 |
 | 6 public IPv4 addresses (3 nodes, 3 load balancer) | $0.005/hour | $21.90 |
 | Network Load Balancer, before usage ($0.006 per capacity unit-hour) | $0.0225/hour | $16.43 |
 | 3 × 20 GiB gp3 | $0.08/GiB | $4.80 |
 | Route53 hosted zone | $0.50 | $0.50 |
-| **Total** | | **about $132** (On-Demand: about $153) |
+| **Total** | | **about $127** (about $139 once the trial ends) |
 
 Set `budget_alert_email` to get an email at 80% of actual spend and at 100% of forecast
 spend.
@@ -113,6 +114,6 @@ spend.
 - **Large pods don't fit.** Nothing over roughly 1.4 GiB can be scheduled.
 - **No persistent storage yet.** EKS has no storage driver until its EBS CSI add-on is
   installed. See [Adding persistent storage](operations.md#adding-persistent-storage).
-- **No autoscaling.** Capacity is `node_count` × `instance_types`.
+- **No autoscaling.** Capacity is set by `on_demand_node_count` and `spot_node_count`.
 - **No observability stack yet.** metrics-server is included (`kubectl top`); logs and
   metrics backends are future work.
