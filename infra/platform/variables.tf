@@ -8,8 +8,8 @@ variable "name" {
   default     = "pog"
 
   validation {
-    condition     = can(regex("^[a-z][a-z0-9-]{0,17}[a-z0-9]$", var.name))
-    error_message = "name must be 2-19 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen."
+    condition     = can(regex("^[a-z][a-z0-9-]{0,16}[a-z0-9]$", var.name))
+    error_message = "name must be 2-18 lowercase letters, digits or hyphens, starting with a letter and not ending with a hyphen."
   }
 }
 
