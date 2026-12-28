@@ -9,76 +9,95 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
-  mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "ami-0123456789abcdef0" }
-  }
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{}" }
   }
-  mock_resource "aws_eip" {
-    defaults = {
-      public_ip     = "203.0.113.10"
-      allocation_id = "eipalloc-0123456789abcdef0"
-    }
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["us-east-1a", "us-east-1b", "us-east-1c", "us-east-1d"] }
   }
-  mock_resource "aws_ebs_volume" {
-    defaults = {
-      id  = "vol-0123456789abcdef0"
-      arn = "arn:aws:ec2:us-east-1:123456789012:volume/vol-0123456789abcdef0"
-    }
+  mock_data "aws_ec2_instance_type_offerings" {
+    defaults = { locations = ["us-east-1a", "us-east-1c", "us-east-1d", "us-east-1e"] }
   }
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
   }
-  mock_resource "aws_iam_instance_profile" {
-    defaults = { arn = "arn:aws:iam::123456789012:instance-profile/mock" }
-  }
   mock_resource "aws_launch_template" {
-    defaults = { latest_version = 1 }
+    defaults = { id = "lt-0123456789abcdef0", latest_version = 1 }
+  }
+  mock_resource "aws_eks_node_group" {
+    defaults = {
+      resources = [{ autoscaling_groups = [{ name = "eks-pog-nodes" }], remote_access_security_group_id = "" }]
+    }
+  }
+  mock_resource "aws_lb" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/net/mock/0123456789abcdef" }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/mock/0123456789abcdef" }
   }
 }
 
 variables {
-  domain     = "example.com"
-  acme_email = "ops@example.com"
+  domain            = "example.com"
+  acme_email        = "ops@example.com"
+  api_allowed_cidrs = ["203.0.113.4/32"]
 }
 
 run "secure_defaults" {
   command = plan
 
   assert {
-    condition     = toset(keys(aws_vpc_security_group_ingress_rule.node_http)) == toset(["80", "443"])
-    error_message = "Only ports 80 and 443 may be open to the internet (SSH and the API go through SSM)."
+    condition     = toset([for r in aws_vpc_security_group_ingress_rule.load_balancer : r.from_port]) == toset([80, 443])
+    error_message = "Only ports 80 and 443 may be open to the internet."
   }
 
   assert {
-    condition     = aws_launch_template.node.metadata_options[0].http_tokens == "required"
-    error_message = "IMDSv2 must be enforced."
+    condition     = alltrue([for r in aws_vpc_security_group_ingress_rule.nodes_from_load_balancer : r.cidr_ipv4 == null])
+    error_message = "Nodes have public IPs, so they must accept traffic only from the load balancer's security group."
   }
 
   assert {
-    condition     = aws_launch_template.node.metadata_options[0].http_put_response_hop_limit == 1
-    error_message = "IMDS hop limit must be 1 so pods cannot obtain the node's IAM credentials."
+    condition     = aws_eks_cluster.this.vpc_config[0].public_access_cidrs == toset(["203.0.113.4/32"])
+    error_message = "The public API endpoint must be limited to api_allowed_cidrs."
   }
 
   assert {
-    condition     = aws_ebs_volume.data.encrypted && aws_launch_template.node.block_device_mappings[0].ebs[0].encrypted == "true"
-    error_message = "Root and data volumes must be encrypted."
+    condition     = aws_launch_template.node.metadata_options[0].http_tokens == "required" && aws_launch_template.node.metadata_options[0].http_put_response_hop_limit == 1
+    error_message = "IMDSv2 with hop limit 1 is required, so pods cannot obtain the node's IAM credentials."
   }
 
   assert {
-    condition     = aws_ebs_volume.data.availability_zone == aws_subnet.public.availability_zone
-    error_message = "The data volume must be in the node's availability zone."
+    condition     = aws_launch_template.node.block_device_mappings[0].ebs[0].encrypted == "true"
+    error_message = "Node volumes must be encrypted."
   }
 
   assert {
-    condition     = aws_autoscaling_group.node.max_size == 1 && aws_autoscaling_group.node.instance_refresh[0].preferences[0].min_healthy_percentage == 0
-    error_message = "Exactly one node, replaced terminate-first (the data volume attaches to one instance at a time)."
+    condition     = jsondecode(aws_eks_addon.before_nodes["vpc-cni"].configuration_values).enableNetworkPolicy == "true"
+    error_message = "NetworkPolicy enforcement must be on."
+  }
+}
+
+run "cost_defaults" {
+  command = plan
+
+  assert {
+    condition     = aws_eks_cluster.this.upgrade_policy[0].support_type == "STANDARD"
+    error_message = "The cluster must never drift into paid extended support."
   }
 
   assert {
-    condition     = aws_autoscaling_group.node.mixed_instances_policy[0].instances_distribution[0].on_demand_percentage_above_base_capacity == 0
-    error_message = "Spot should be the default."
+    condition     = { for k, g in local.node_groups : k => [g.capacity_type, g.scaling_config[0].max_size, join(",", g.instance_types)] } == { on_demand = ["ON_DEMAND", 1, "t4g.small"], spot = ["SPOT", 2, "t4g.small"] }
+    error_message = "The default is one On-Demand t4g.small (free trial) and two on Spot."
+  }
+
+  assert {
+    condition     = alltrue([for g in local.node_groups : g.update_config[0].update_strategy == "MINIMAL"])
+    error_message = "Updates must fit in the default quota of 5 vCPUs each for On-Demand and Spot."
+  }
+
+  assert {
+    condition     = aws_launch_template.node.credit_specification[0].cpu_credits == "standard"
+    error_message = "T4g instances default to unlimited credits, which can bill surplus charges."
   }
 
   assert {
@@ -87,32 +106,64 @@ run "secure_defaults" {
   }
 }
 
-run "user_data_wires_node_to_its_resources" {
+run "high_availability" {
   command = plan
 
   assert {
-    condition     = strcontains(local.user_data, "EIP_ALLOCATION_ID='eipalloc-0123456789abcdef0'")
-    error_message = "User data must reference the Elastic IP allocation."
+    condition     = local.availability_zones == tolist(["us-east-1a", "us-east-1c", "us-east-1d"])
+    error_message = "Nodes must span three zones that support both EKS and the instance type."
   }
 
   assert {
-    condition     = strcontains(local.user_data, "nvme-Amazon_Elastic_Block_Store_vol0123456789abcdef0'")
-    error_message = "User data must locate the data volume by its NVMe serial (volume ID without the dash)."
+    condition     = length(distinct([for s in aws_subnet.public : s.cidr_block])) == 3
+    error_message = "Each zone needs its own subnet range."
   }
 
   assert {
-    condition     = strcontains(local.user_data, "CLUSTER_PATH='clusters/pog'")
-    error_message = "User data must bootstrap Flux from clusters/<name>."
+    condition     = aws_lb.ingress.enable_cross_zone_load_balancing
+    error_message = "Traffic must reach healthy nodes in other zones while a node is replaced."
+  }
+}
+
+run "one_node_per_zone" {
+  command = plan
+
+  assert {
+    condition     = local.on_demand_zones == tolist(["us-east-1a"]) && local.spot_zones == tolist(["us-east-1c", "us-east-1d"])
+    error_message = "The two node groups must use different zones, so the three nodes cover three zones."
   }
 
   assert {
-    condition     = strcontains(local.user_data, "DOMAIN='example.com'")
-    error_message = "User data must pass the domain to the cluster-vars ConfigMap."
+    condition     = toset(keys(aws_autoscaling_attachment.ingress)) == toset(["on_demand-http", "on_demand-https", "spot-http", "spot-https"])
+    error_message = "Both node groups must receive traffic on both ports."
+  }
+}
+
+run "ingress_works_from_inside_the_cluster" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for t in aws_lb_target_group.ingress : t.preserve_client_ip == "false" && t.proxy_protocol_v2])
+    error_message = "Client IP preservation breaks node-to-self connections (cert-manager's self-check); use the proxy protocol."
+  }
+}
+
+run "node_patching_targets_each_node_group" {
+  command = plan
+
+  assert {
+    condition     = { for k, s in aws_scheduler_schedule.node_patching : k => jsondecode(s.target[0].input).NodegroupName } == { on_demand = "pog-on-demand", spot = "pog-spot" }
+    error_message = "Each node group needs its own patch schedule."
   }
 
   assert {
-    condition     = length(local.user_data) < 16384
-    error_message = "EC2 user data is limited to 16 KiB."
+    condition     = length(distinct([for s in aws_scheduler_schedule.node_patching : s.schedule_expression])) == 2
+    error_message = "The groups must not be patched at the same time."
+  }
+
+  assert {
+    condition     = alltrue([for s in aws_scheduler_schedule.node_patching : s.target[0].arn == "arn:aws:scheduler:::aws-sdk:eks:updateNodegroupVersion"])
+    error_message = "The patch schedule must call eks:UpdateNodegroupVersion."
   }
 }
 
@@ -120,13 +171,14 @@ run "on_demand_and_budget" {
   command = plan
 
   variables {
-    use_spot           = false
-    budget_alert_email = "ops@example.com"
+    on_demand_node_count = 3
+    spot_node_count      = 0
+    budget_alert_email   = "ops@example.com"
   }
 
   assert {
-    condition     = aws_autoscaling_group.node.mixed_instances_policy[0].instances_distribution[0].on_demand_percentage_above_base_capacity == 100
-    error_message = "use_spot = false must launch On-Demand capacity."
+    condition     = keys(local.node_groups) == ["on_demand"] && length(local.on_demand_zones) == 3 && length(aws_iam_service_linked_role.spot) == 0
+    error_message = "Without Spot, On-Demand must cover all zones and the Spot role must be skipped."
   }
 
   assert {
@@ -135,15 +187,37 @@ run "on_demand_and_budget" {
   }
 }
 
-run "pinned_ami_skips_lookup" {
+run "api_cidrs_cannot_be_empty" {
   command = plan
 
   variables {
-    ami_id = "ami-0fedcba9876543210"
+    api_allowed_cidrs = []
+  }
+
+  expect_failures = [var.api_allowed_cidrs]
+}
+
+run "all_spot_covers_every_zone" {
+  command = plan
+
+  variables {
+    on_demand_node_count = 0
+    spot_node_count      = 3
   }
 
   assert {
-    condition     = aws_launch_template.node.image_id == "ami-0fedcba9876543210" && length(data.aws_ssm_parameter.ubuntu_ami) == 0
-    error_message = "A pinned ami_id must be used as-is."
+    condition     = keys(local.node_groups) == ["spot"] && length(local.spot_zones) == 3
+    error_message = "With no On-Demand nodes, Spot must cover all zones."
   }
+}
+
+run "at_least_one_node" {
+  command = plan
+
+  variables {
+    on_demand_node_count = 0
+    spot_node_count      = 0
+  }
+
+  expect_failures = [var.on_demand_node_count]
 }

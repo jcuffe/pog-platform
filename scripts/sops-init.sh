@@ -2,7 +2,7 @@
 # Creates the cluster's SOPS age key (once), stores the private key in SSM
 # Parameter Store, and writes the public key into .sops.yaml.
 #
-# Run it once, before the first `tofu apply` of infra/platform. It is safe to
+# Run it once, before scripts/bootstrap-flux.sh. It is safe to
 # re-run: an existing key is reused, never replaced.
 #
 # Usage: scripts/sops-init.sh
@@ -37,8 +37,8 @@ cat >"$repo_root/.sops.yaml" <<EOF
 #
 # Any file named *.sops.yaml has its Secret data/stringData encrypted with the
 # cluster's age public key. The matching private key lives only in SSM
-# Parameter Store ($POG_PARAM_SOPS_AGE_KEY), where the node (and you, when
-# editing) read it.
+# Parameter Store ($POG_PARAM_SOPS_AGE_KEY), where scripts/bootstrap-flux.sh
+# (and you, when editing) read it.
 creation_rules:
   - path_regex: .*\.sops\.ya?ml$
     encrypted_regex: ^(data|stringData)$

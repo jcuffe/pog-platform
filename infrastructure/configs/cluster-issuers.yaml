@@ -3,8 +3,8 @@
 # from the node's IAM role. Use letsencrypt-staging while experimenting:
 # production enforces rate limits.
 #
-# Traefik redirects port 80 to HTTPS. That is fine for HTTP-01: Let's Encrypt
-# follows the redirect and does not validate the certificate it is served.
+# Challenges are answered on the Gateway's `http` listener, by a temporary
+# HTTPRoute that is more specific than the redirect to HTTPS, so it wins.
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -18,8 +18,13 @@ spec:
       name: letsencrypt-staging-account
     solvers:
       - http01:
-          ingress:
-            ingressClassName: traefik
+          gatewayHTTPRoute:
+            serviceType: ClusterIP
+            parentRefs:
+              - kind: Gateway
+                name: public
+                namespace: traefik
+                sectionName: http
 ---
 apiVersion: cert-manager.io/v1
 kind: ClusterIssuer
@@ -33,5 +38,10 @@ spec:
       name: letsencrypt-prod-account
     solvers:
       - http01:
-          ingress:
-            ingressClassName: traefik
+          gatewayHTTPRoute:
+            serviceType: ClusterIP
+            parentRefs:
+              - kind: Gateway
+                name: public
+                namespace: traefik
+                sectionName: http

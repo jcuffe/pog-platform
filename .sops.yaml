@@ -2,7 +2,7 @@
 #
 # Any file named *.sops.yaml has its Secret data/stringData encrypted with the
 # cluster's age public key. The matching private key lives only in SSM
-# Parameter Store, where the node (and you, when editing) read it.
+# Parameter Store, where scripts/bootstrap-flux.sh (and you, when editing) read it.
 #
 # The recipient below is a placeholder until scripts/sops-init.sh rewrites
 # this file; encryption fails until then, so nothing can be "encrypted" to a

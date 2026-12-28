@@ -1,6 +1,21 @@
-output "public_ip" {
-  description = "Elastic IP of the node. All app traffic arrives here."
-  value       = aws_eip.node.public_ip
+output "cluster_name" {
+  description = "EKS cluster name."
+  value       = aws_eks_cluster.this.name
+}
+
+output "region" {
+  description = "AWS region of the platform."
+  value       = var.region
+}
+
+output "availability_zones" {
+  description = "Zones in use. Copy them into `availability_zones` to pin them."
+  value       = local.availability_zones
+}
+
+output "load_balancer_dns_name" {
+  description = "Address of the ingress load balancer. All app traffic arrives here."
+  value       = aws_lb.ingress.dns_name
 }
 
 output "name_servers" {
@@ -8,27 +23,15 @@ output "name_servers" {
   value       = aws_route53_zone.this.name_servers
 }
 
-output "autoscaling_group_name" {
-  description = "ASG that owns the node. scripts/*.sh use it to find the current instance."
-  value       = aws_autoscaling_group.node.name
-}
-
-output "data_volume_id" {
-  description = "Persistent EBS volume holding cluster state."
-  value       = aws_ebs_volume.data.id
-}
-
-output "kubeconfig_ssm_parameter" {
-  description = "SSM parameter where the node publishes its admin kubeconfig."
-  value       = local.ssm_param_kubeconfig
-}
-
-output "sops_age_key_ssm_parameter" {
-  description = "SSM parameter the node reads the SOPS age private key from (written by scripts/sops-init.sh)."
-  value       = local.ssm_param_sops_age_key
-}
-
-output "ami_id" {
-  description = "AMI the node currently launches from."
-  value       = local.ami_id
+# Values Flux substitutes into manifests as $${VAR}. scripts/bootstrap-flux.sh
+# writes them to the flux-system/cluster-vars ConfigMap.
+output "cluster_vars" {
+  description = "Contents of the flux-system/cluster-vars ConfigMap."
+  value = {
+    CLUSTER_NAME = var.name
+    DOMAIN       = var.domain
+    ACME_EMAIL   = var.acme_email
+    AWS_REGION   = var.region
+    VPC_CIDR     = var.vpc_cidr
+  }
 }

@@ -5,26 +5,38 @@ All scripts read `POG_NAME` (default `pog`) and use your normal AWS CLI configur
 
 ## Accessing the cluster
 
-| Task | Command |
-| --- | --- |
-| Tunnel the Kubernetes API to `localhost:6443` (leave it running) | `scripts/tunnel.sh` |
-| Fetch the kubeconfig to `~/.kube/pog.yaml` | `scripts/kubeconfig.sh` |
-| Shell on the node (no SSH; goes through SSM) | `scripts/shell.sh` |
-| Use a different local port | `POG_LOCAL_PORT=16443 scripts/tunnel.sh` (and the same variable for `kubeconfig.sh`) |
+```bash
+scripts/kubeconfig.sh
+```
 
-The kubeconfig holds cluster-admin credentials. It is stored as an encrypted
-SecureString parameter (`/pog/k3s/kubeconfig`), so reading it requires AWS IAM access.
-It changes only if the cluster's data volume is replaced, so re-run `kubeconfig.sh`
-after a restore.
+```bash
+export KUBECONFIG=~/.kube/pog.yaml
+```
+
+The kubeconfig holds no credentials: `kubectl` gets a short-lived token from the AWS CLI
+each time. Two things control access:
+
+- **Network:** your public IP must be in `api_allowed_cidrs`. If it changes, update
+  `terraform.tfvars` and run `tofu apply`. That works from any IP, because it talks to AWS
+  rather than to the cluster.
+- **Identity:** the IAM identity that created the cluster is its administrator. Grant
+  others access with `aws_eks_access_entry` and `aws_eks_access_policy_association`.
+
+There is no SSH. To inspect a node, start a debug pod on it:
+
+```bash
+kubectl debug node/NODE_NAME -it --image=public.ecr.aws/amazonlinux/amazonlinux:2023
+```
 
 ## Deploying an application
 
 1. Copy the example: `cp -r apps/hello apps/myapp`. Rename the resources and namespace,
    and set the image.
 2. Add `- myapp` to `apps/kustomization.yaml`.
-3. Expose it with an Ingress for `myapp.${DOMAIN}` and the annotation
-   `cert-manager.io/cluster-issuer: letsencrypt-prod`. The wildcard DNS record already
-   resolves the name, and cert-manager fetches a certificate on its own.
+3. Give it a hostname: in `infrastructure/configs/gateway.yaml`, copy the `hello` listener
+   and change its name, `hostname`, certificate name and namespace label. In the app's
+   `route.yaml`, set `sectionName` to the listener's name and `hostnames` to match. DNS
+   already resolves every name under the domain, and cert-manager fetches the certificate.
 4. Commit and push. Flux applies it within about a minute. To apply it immediately:
 
    ```bash
@@ -40,13 +52,21 @@ docker buildx build --platform linux/arm64,linux/amd64 -t ghcr.io/OWNER/myapp:1.
 For a private registry, commit a SOPS-encrypted `kubernetes.io/dockerconfigjson` Secret
 and reference it in `imagePullSecrets`.
 
-**Resource requests matter.** On a 4 GiB node, roughly 2 GiB is left for apps once the
-control plane (reserved through kubelet flags), Flux, Traefik, cert-manager, CoreDNS and
-metrics-server take their share. Set `requests` and memory
-`limits` on every container. `kubectl top pods -A` shows real usage.
+**Keep it available.** Run two replicas with a `topologySpreadConstraints` on
+`kubernetes.io/hostname`, as `apps/hello` does. Spot nodes come and go, and a single
+replica is down while it restarts elsewhere.
 
-**Persistent data.** A `PersistentVolumeClaim` with no `storageClassName` gets the k3s
-`local-path` default. It lives on the data volume and is covered by the daily snapshots.
+**Resource requests and pod slots matter.** Nodes are small: set `requests` and memory
+`limits` on every container, and watch the pod count
+([capacity](architecture.md#capacity)). `kubectl top pods -A` shows real usage, and this
+counts pods:
+
+```bash
+kubectl get pods -A --field-selector=status.phase=Running --no-headers | wc -l
+```
+
+**Persistent data** needs a storage driver first: see
+[Adding persistent storage](#adding-persistent-storage).
 
 **Apps in other repositories.** To deploy an app from its own repository, add a
 `GitRepository` and `Kustomization` for it under `clusters/pog/`. Point it at that repo's
@@ -87,86 +107,86 @@ sops edit apps/myapp/secret.sops.yaml
 
 To rotate the key: run `age-keygen`, add the new recipient to `.sops.yaml`, run
 `sops updatekeys` on every `*.sops.yaml`, overwrite the SSM parameter, update the
-in-cluster `flux-system/sops-age` Secret (or replace the node), then drop the old
-recipient.
+in-cluster Secret with `scripts/bootstrap-flux.sh`, then drop the old recipient.
 
 ## Upgrades
 
 | What | How | Impact |
 | --- | --- | --- |
-| **k3s / Kubernetes** | Bump `k3s_version` in `terraform.tfvars`, one minor version at a time, then `tofu apply`. | The node is replaced: about 3–6 minutes of downtime. Cluster state carries over on the data volume. |
-| **Ubuntu image** | New Canonical AMIs show up in `tofu plan` as a launch template change. Apply to roll the node, or pin `ami_id` to defer. Between replacements, `unattended-upgrades` applies security patches. | Node replacement |
+| **Node OS patches** | Automatic, on `node_patch_schedules` (09:00 UTC: On-Demand on Tuesdays, Spot on Wednesdays). | Nodes are replaced one at a time |
+| **Kubernetes** | Bump `kubernetes_version` one minor version at a time, then `tofu apply`. This upgrades the control plane, then the nodes. Update the add-ons afterwards. | Nodes are replaced |
+| **EKS add-ons** | [EKS never updates them by itself](https://docs.aws.amazon.com/eks/latest/userguide/updating-an-add-on.html). Set versions in `addon_versions` and run `tofu apply`; the command below lists them. | Rolling restart |
 | **Flux** | With the new `flux` CLI: `flux install --export --components=source-controller,kustomize-controller,helm-controller,notification-controller > clusters/pog/flux-system/gotk-components.yaml`, then commit. Flux upgrades itself. | Brief controller restart; apps keep running |
 | **Traefik / cert-manager** | Bump `ref.tag` in the `OCIRepository` (`infrastructure/controllers/*.yaml`) after reading the chart's release notes. | Rolling restart |
+| **Gateway API** | Bump the `gateway-api` tag in `clusters/pog/infrastructure.yaml`, to a version that both Traefik and cert-manager support. | None |
 | **AWS provider** | `tofu -chdir=infra/platform init -upgrade`, then commit `.terraform.lock.hcl` (likewise in `infra/bootstrap`). | None |
 
-Consider enabling [Renovate](https://docs.renovatebot.com/) on the repository. It opens
-pull requests for chart tags, image tags, provider versions and the Flux manifests.
-
-**Spot or On-Demand:** set `use_spot = false` (or `true`) and run `tofu apply`. The node
-is replaced.
-
-**Replace the node by hand** (for example, if it is wedged):
-
 ```bash
-aws autoscaling terminate-instance-in-auto-scaling-group --no-should-decrement-desired-capacity --instance-id "$(source scripts/lib.sh && node_instance_id)"
+aws eks describe-addon-versions --kubernetes-version 1.37 --addon-name coredns --query 'addons[0].addonVersions[].[addonVersion,compatibilities[0].defaultVersion]' --output table
 ```
 
-## Backups and restore
+Kubernetes 1.37 is in standard support
+[until 1 December 2027](https://docs.aws.amazon.com/eks/latest/userguide/kubernetes-versions.html).
+If nobody has upgraded by then, EKS upgrades the control plane itself, so plan ahead of
+that date.
 
-Data Lifecycle Manager snapshots the data volume daily at 05:00 UTC and keeps
-`data_volume_snapshot_retention` (default 7) snapshots. The volume holds the whole
-cluster: k3s state, the CA and certificates, and PersistentVolumes. The rendered
-desired state also lives in git.
+**Check that patching works** after the first scheduled run:
 
-To restore the cluster to a snapshot:
+```bash
+aws eks list-updates --name pog --nodegroup-name pog-on-demand
+```
 
-1. List snapshots:
+```bash
+aws eks list-updates --name pog --nodegroup-name pog-spot
+```
 
-   ```bash
-   aws ec2 describe-snapshots --owner-ids self --filters Name=tag:Name,Values=pog-data --query 'reverse(sort_by(Snapshots,&StartTime))[].[SnapshotId,StartTime]' --output table
-   ```
+**Two nodes during updates.** Each update removes a node before adding its replacement, so
+the platform runs on two nodes for a few minutes. That fits the default EC2 quotas. With
+higher quotas, `node_update_strategy = "DEFAULT"` adds
+[up to two nodes per zone](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-update-behavior.html)
+first: up to 12 Spot vCPUs and 6 On-Demand. The extra On-Demand hours can exceed the free
+trial, which covers one node.
 
-2. Create a volume from it **in the node's AZ**:
+**Changing capacity.** Edit `on_demand_node_count`, `spot_node_count` or `instance_types`
+and run `tofu apply`. Changing the instance type, or the number of On-Demand nodes (which
+moves the groups to different zones), replaces node groups, so expect an outage of several
+minutes.
 
-   ```bash
-   aws ec2 create-volume --snapshot-id snap-XXXX --availability-zone us-east-1a --volume-type gp3 --encrypted
-   ```
+## Adding persistent storage
 
-3. Swap it in for the current volume in OpenTofu state, then apply. The changed volume ID
-   in the boot script replaces the node, and the new node mounts the restored volume.
+Nothing needs a disk yet, so the EBS CSI driver isn't installed. When an app does:
 
-   ```bash
-   tofu -chdir=infra/platform state rm aws_ebs_volume.data
-   ```
+1. Add the `aws-ebs-csi-driver` and `eks-pod-identity-agent` add-ons in
+   `infra/platform/cluster.tf`, with a Pod Identity role for the driver. Both run a pod on
+   every node, so recheck [capacity](architecture.md#capacity).
+2. Add a default gp3 `StorageClass` under `infrastructure/configs/`.
+3. Decide on backups before storing anything you can't lose. Nothing is backed up today,
+   because the whole cluster can be rebuilt from git.
 
-   ```bash
-   tofu -chdir=infra/platform import aws_ebs_volume.data vol-NEWID
-   ```
+An EBS volume lives in one availability zone, so a pod using one can only run on nodes in
+that zone.
 
-   ```bash
-   tofu -chdir=infra/platform apply
-   ```
+## Rebuilding
 
-4. Check the cluster, then delete the old volume by hand. Until then it is still tagged
-   for daily snapshots.
-
-**Rebuilding from nothing.** If the volume and all snapshots are lost, a fresh volume
-produces a brand-new cluster that Flux repopulates from git. Only PersistentVolume data
-and the kubeconfig credentials are lost.
+The cluster holds no unique data: everything comes from git, OpenTofu and the age key in
+SSM. To rebuild it, run `tofu apply` and then `scripts/bootstrap-flux.sh`. Certificates are
+issued again, so repeated rebuilds can hit Let's Encrypt's production rate limits; use the
+`letsencrypt-staging` issuer while experimenting.
 
 ## Troubleshooting
 
 | Symptom | Look at |
 | --- | --- |
-| Node up but no cluster | `scripts/shell.sh`, then `sudo tail -n 100 /var/log/pog-bootstrap.log` and `sudo cloud-init status --long` |
-| Boot stopped before Flux (e.g. the SOPS key was missing) | Fix the cause, then re-run the boot script on the node: `sudo /var/lib/cloud/instance/scripts/part-001`. It is idempotent. |
+| `kubectl` times out | Your IP isn't in `api_allowed_cidrs` (`curl https://checkip.amazonaws.com`). |
+| `kubectl` says unauthorized | `aws sts get-caller-identity`: it must be the identity that created the cluster, or one with an access entry. |
+| Node group stuck creating | `aws eks describe-nodegroup --cluster-name pog --nodegroup-name pog-spot --query nodegroup.health`. Usual causes: the vCPU quota, or no Spot capacity (add `instance_types` or set `on_demand_node_count = 3` and `spot_node_count = 0`, which needs 6 On-Demand vCPUs). |
+| `tofu apply` fails because the Spot role already exists | Set `create_spot_service_linked_role = false`. |
+| Pods stuck `Pending` | `kubectl describe pod`. *Too many pods* means the nodes are out of pod slots: raise `spot_node_count`. |
 | Flux not applying changes | `flux get all -A`, `flux events -A`, `flux logs --level=error` |
-| `infra-configs`/`apps` fail with *secret sops-age not found* | Run `scripts/sops-init.sh`, then re-run the boot script as above |
-| No HTTPS certificate | `kubectl get certificate,certificaterequest,order,challenge -A`, then `kubectl describe challenge -A`. The usual cause is DNS not delegated yet (`dig hello.<domain>` must return the Elastic IP). After a failure cert-manager backs off; `cmctl renew -n <ns> <certificate>` retries now. |
-| Tunnel fails | Is there an in-service instance? `aws autoscaling describe-auto-scaling-groups --auto-scaling-group-names pog-node`. Is the Session Manager plugin installed? |
-| Node replaced but not coming back | The new node waits up to 15 minutes for the old one to release the data volume. Check the volume's attachment in the EC2 console and the bootstrap log. |
-| Out of memory | `kubectl top pods -A`, `kubectl describe node pog` (pressure conditions). Consider `t4g.large` in `instance_types`. |
+| `infra-configs`/`apps` fail with *secret sops-age not found* | Run `scripts/bootstrap-flux.sh` again. |
+| Site unreachable | Target health: `aws elbv2 describe-target-health --target-group-arn ARN`. Unhealthy targets mean Traefik isn't running or its NodePorts don't match `loadbalancer.tf`. |
+| App returns 404 | `kubectl describe httproute -n myapp`. `NotAllowedByListeners` means the namespace label doesn't match the app's listener in `gateway.yaml`. |
+| No HTTPS certificate | `kubectl get certificate,certificaterequest,order,challenge -A`, then `kubectl describe challenge -A`. The usual cause is DNS not delegated yet (`dig hello.<domain>` must return the load balancer's addresses). |
 
 ## Recovering bootstrap state
 
@@ -189,24 +209,17 @@ tofu -chdir=infra/bootstrap apply
 
 Flux currently clones this repository anonymously. To make it private:
 
-1. Create a read-only deploy key and store the private key in SSM.
-2. Grant the node role `ssm:GetParameter` on it (`infra/platform/iam.tf`).
-3. Have the boot script create the `flux-system` Secret (`identity`, `known_hosts`).
-4. Switch `gotk-sync.yaml` to the SSH URL with `secretRef: {name: flux-system}`.
+1. Create a read-only deploy key.
+2. Create the `flux-system` Secret in the cluster (`identity`, `known_hosts`), for example
+   from SSM in `scripts/bootstrap-flux.sh`.
+3. Switch `gotk-sync.yaml` to the SSH URL with `secretRef: {name: flux-system}`.
 
 ## Tearing down
-
-The data volume and state bucket are protected by `prevent_destroy`. To remove the
-platform but keep the data volume:
-
-```bash
-tofu -chdir=infra/platform state rm aws_ebs_volume.data
-```
 
 ```bash
 tofu -chdir=infra/platform destroy
 ```
 
-Then delete what OpenTofu doesn't own: the two SSM parameters (`/pog/flux/sops-age-key`,
-`/pog/k3s/kubeconfig`), the DLM snapshots and the kept volume. Keep a copy of the age key
-for as long as you want to read the secrets in git.
+Then delete what OpenTofu doesn't own: the SSM parameter `/pog/flux/sops-age-key`. Keep a
+copy of the age key for as long as you want to read the secrets in git. The state bucket is
+protected by `prevent_destroy`.

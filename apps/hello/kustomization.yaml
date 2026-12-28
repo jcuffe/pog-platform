@@ -1,6 +1,7 @@
 # Example app and smoke test: https://hello.<domain> should return a page of
 # request details (traefik/whoami) over a valid Let's Encrypt certificate.
-# Copy this directory as the starting point for a new app.
+# Copy this directory as the starting point for a new app, and add a listener for
+# it in infrastructure/configs/gateway.yaml.
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 namespace: hello
@@ -8,4 +9,4 @@ resources:
   - namespace.yaml
   - deployment.yaml
   - service.yaml
-  - ingress.yaml
+  - route.yaml

@@ -1,9 +1,41 @@
-# A dedicated VPC with a single public subnet. There is deliberately no NAT
-# gateway (about $32/month) and there are no VPC endpoints (about $7/month
-# each): the node has a public IP and reaches AWS APIs over the internet.
+# A dedicated VPC with one public subnet per availability zone. There is
+# deliberately no NAT gateway: nodes have public IPs for outbound traffic, and
+# their security group admits only the load balancer and the cluster itself.
+
+data "aws_availability_zones" "available" {
+  state = "available"
+
+  # EKS cannot place its control plane interfaces in these zones:
+  # https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html
+  exclude_zone_ids = ["use1-az3", "usw1-az2", "cac1-az3"]
+
+  filter {
+    name   = "opt-in-status"
+    values = ["opt-in-not-required"]
+  }
+}
+
+data "aws_ec2_instance_type_offerings" "node" {
+  for_each      = toset(var.instance_types)
+  location_type = "availability-zone"
+
+  filter {
+    name   = "instance-type"
+    values = [each.value]
+  }
+}
 
 locals {
-  availability_zone = coalesce(var.availability_zone, "${var.region}a")
+  # Zones that EKS supports and that offer every instance type we may launch.
+  candidate_zones = sort(setintersection(
+    data.aws_availability_zones.available.names,
+    [for o in data.aws_ec2_instance_type_offerings.node : o.locations]...
+  ))
+
+  availability_zones = coalesce(
+    var.availability_zones,
+    slice(local.candidate_zones, 0, min(3, length(local.candidate_zones))),
+  )
 }
 
 resource "aws_vpc" "this" {
@@ -29,12 +61,17 @@ resource "aws_internet_gateway" "this" {
 }
 
 resource "aws_subnet" "public" {
-  vpc_id                  = aws_vpc.this.id
-  availability_zone       = local.availability_zone
-  cidr_block              = cidrsubnet(var.vpc_cidr, 8, 0)
-  map_public_ip_on_launch = true # Needed for outbound access until the Elastic IP is attached.
+  for_each = { for i, az in local.availability_zones : az => i }
 
-  tags = { Name = "${var.name}-public-${local.availability_zone}" }
+  vpc_id            = aws_vpc.this.id
+  availability_zone = each.key
+  # Pods get VPC addresses, so subnets are /20 (4,091 usable) rather than /24.
+  cidr_block = cidrsubnet(var.vpc_cidr, 4, each.value)
+  # Managed nodes in public subnets can't join the cluster without this:
+  # https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html
+  map_public_ip_on_launch = true
+
+  tags = { Name = "${var.name}-public-${each.key}" }
 }
 
 resource "aws_route_table" "public" {
@@ -49,34 +86,8 @@ resource "aws_route_table" "public" {
 }
 
 resource "aws_route_table_association" "public" {
-  subnet_id      = aws_subnet.public.id
+  for_each = aws_subnet.public
+
+  subnet_id      = each.value.id
   route_table_id = aws_route_table.public.id
-}
-
-# Only HTTP(S) is open to the world. There is no SSH (22) and no Kubernetes
-# API (6443): operators reach both through SSM Session Manager.
-resource "aws_security_group" "node" {
-  name        = "${var.name}-node"
-  description = "k3s node: public HTTP/HTTPS ingress only"
-  vpc_id      = aws_vpc.this.id
-
-  tags = { Name = "${var.name}-node" }
-}
-
-resource "aws_vpc_security_group_ingress_rule" "node_http" {
-  for_each = toset(["80", "443"])
-
-  security_group_id = aws_security_group.node.id
-  description       = "Public ingress (Traefik) on ${each.value}"
-  ip_protocol       = "tcp"
-  from_port         = tonumber(each.value)
-  to_port           = tonumber(each.value)
-  cidr_ipv4         = "0.0.0.0/0"
-}
-
-resource "aws_vpc_security_group_egress_rule" "node_all" {
-  security_group_id = aws_security_group.node.id
-  description       = "All outbound (package installs, image pulls, AWS APIs, ACME)"
-  ip_protocol       = "-1"
-  cidr_ipv4         = "0.0.0.0/0"
 }

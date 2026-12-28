@@ -1,15 +1,20 @@
-# Copy to terraform.tfvars and fill in. Nothing in here is secret, so
-# committing terraform.tfvars keeps the platform reproducible from git.
+# Copy to terraform.tfvars and fill in. Nothing in here is secret, but this
+# repository is public: api_allowed_cidrs reveals your IP address, so keep the
+# file out of git if that bothers you.
 
 domain     = "example.com" # Route53 zone to create; delegate NS to it after the first apply
 acme_email = "you@example.com"
 
-# region            = "us-east-1"
-# availability_zone = "us-east-1a"
-# use_spot          = true
-# instance_types    = ["t4g.medium"]   # add e.g. "t4g.large" for better Spot availability
-# k3s_version       = "v1.37.3+k3s1"
-# data_volume_size  = 20
+# Your public IP (curl https://checkip.amazonaws.com), as a /32
+api_allowed_cidrs = ["203.0.113.4/32"]
+
+# region             = "us-east-1"
+# availability_zones = ["us-east-1a", "us-east-1b", "us-east-1c"] # pin after the first apply
+# kubernetes_version = "1.37"
+# on_demand_node_count = 1
+# spot_node_count      = 2
+# instance_types     = ["t4g.small"]
+# create_spot_service_linked_role = true # false if the account already has it
 
 # budget_alert_email = "you@example.com"
-# monthly_budget_usd = 30
+# monthly_budget_usd = 160
