@@ -54,10 +54,10 @@ Add them when you need a second account or more people.
    **don't create access keys**.
 4. Sign out of root, and use the IAM user from now on.
 
-The IAM user that creates the cluster becomes its administrator, so use the same one for
-every step.
+## 3. Optional: use the AWS CLI on your computer
 
-## 3. Connect your computer
+Infrastructure changes [run in GitHub Actions](deployments.md), so you only need this for
+hands-on work.
 
 [`aws login`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
 needs AWS CLI 2.32.0 or later. It signs in through the browser, lasts up to 12 hours and

@@ -35,22 +35,22 @@ flowchart LR
     end
     ng -- "Flux pulls desired state" --> gh[(GitHub: this repo)]
     op([Operator]) -- "kubectl: IAM login,<br/>allowed IPs only" --> cp
-    op -- "tofu apply" --> aws
-    op -- "git push" --> gh
+    op -- "git push,<br/>approve runs" --> gh
+    gh -- "GitHub Actions:<br/>tofu apply" --> aws
 ```
 
 ## Repository layout
 
 | Path | What | Managed by |
 | --- | --- | --- |
-| `infra/bootstrap/` | S3 bucket for OpenTofu state (applied once, local state) | `tofu` |
-| `infra/platform/` | VPC, EKS cluster and add-ons, node group, load balancer, IAM, Route53, node patching, budget | `tofu` |
+| `infra/bootstrap/` | S3 bucket for OpenTofu state, and the role GitHub Actions uses | GitHub Actions |
+| `infra/platform/` | VPC, EKS cluster and add-ons, node group, load balancer, IAM, Route53, node patching, budget | GitHub Actions |
 | `clusters/pog/` | Flux entry point for this cluster: Flux itself plus the reconciliation order | Flux |
 | `infrastructure/controllers/` | Traefik and cert-manager Helm releases | Flux |
 | `infrastructure/configs/` | The public `Gateway` (one listener per app) and Let's Encrypt `ClusterIssuer`s | Flux |
 | `apps/` | Applications, one directory each (`hello` is the example) | Flux |
 | `scripts/` | Operator helpers: Flux bootstrap, kubeconfig, SOPS key setup, validation | you |
-| `docs/` | [AWS account setup](docs/aws-account.md), [architecture & decisions](docs/architecture.md), [operations runbook](docs/operations.md) | |
+| `docs/` | [AWS account setup](docs/aws-account.md), [deploying infrastructure](docs/deployments.md), [architecture & decisions](docs/architecture.md), [operations runbook](docs/operations.md) | |
 
 ## Prerequisites
 
@@ -73,19 +73,8 @@ flowchart LR
 
 **0. Merge this repository into `main`.** Flux tracks that branch.
 
-**1. Create the state bucket.**
-
-```bash
-tofu -chdir=infra/bootstrap init
-```
-
-```bash
-tofu -chdir=infra/bootstrap apply
-```
-
-```bash
-tofu -chdir=infra/bootstrap output -raw backend_config > infra/platform/backend.hcl
-```
+**1. Connect GitHub to AWS.** Create the state bucket and GitHub's role, and protect the
+`production` environment: [deploying infrastructure](docs/deployments.md).
 
 **2. Create the SOPS key.** This stores the age private key in SSM and writes its public
 key into `.sops.yaml`. Back up the private key as the script suggests.
@@ -94,48 +83,24 @@ key into `.sops.yaml`. Back up the private key as the script suggests.
 scripts/sops-init.sh
 ```
 
-**3. Configure.** Copy the example and set `domain`, `acme_email` and `api_allowed_cidrs`:
-
-```bash
-cp infra/platform/terraform.tfvars.example infra/platform/terraform.tfvars
-```
-
-If the account has used Spot before, check for its service role. If this command finds it,
-set `create_spot_service_linked_role = false`:
+**3. Configure.** Fill in a copy of `infra/platform/terraform.tfvars.example` and upload it
+to the state bucket as `config/platform.tfvars`. Set `domain`, `acme_email` and
+`api_allowed_cidrs`. If the account has used Spot before, check for its service role. If
+this command finds it, set `create_spot_service_linked_role = false`:
 
 ```bash
 aws iam get-role --role-name AWSServiceRoleForEC2Spot
 ```
 
-Commit and push `.sops.yaml`. `terraform.tfvars` and `backend.hcl` hold no credentials, but
-this repository is public and they reveal your IP address and AWS account ID. Commit them
-only if you're comfortable with that.
+Commit and push `.sops.yaml`.
 
-**4. Create the DNS zone first and delegate it**, so that Let's Encrypt can reach the
-platform as soon as it starts.
+**4. Create the platform.** Run the **infrastructure** workflow for `platform`, and approve
+its plan and apply jobs. Then add the `availability_zones` output to `platform.tfvars` to
+pin the zones.
 
-```bash
-tofu -chdir=infra/platform init -backend-config=backend.hcl
-```
-
-```bash
-tofu -chdir=infra/platform apply -target=aws_route53_zone.this
-```
-
-```bash
-tofu -chdir=infra/platform output name_servers
-```
-
-Set those name servers as your domain's NS records at the registrar (or as an NS record
-in the parent zone, for a subdomain). Check delegation with `dig NS <domain>`.
-
-**5. Create everything else.**
-
-```bash
-tofu -chdir=infra/platform apply
-```
-
-Then copy the `availability_zones` output into `terraform.tfvars` to pin the zones.
+**5. Delegate the domain**, so that Let's Encrypt can reach the platform. Set the
+`name_servers` output as your domain's NS records at the registrar (or as an NS record in
+the parent zone, for a subdomain). Check with `dig NS <domain>`.
 
 **6. Hand the cluster to Flux.** This writes a kubeconfig, creates the two objects Flux
 needs, and installs Flux. Flux then installs Traefik, cert-manager, the issuers and the

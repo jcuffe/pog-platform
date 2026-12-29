@@ -2,8 +2,7 @@ terraform {
   # 1.12+ can use `aws login` sessions for the S3 backend (docs/aws-account.md).
   required_version = ">= 1.12"
 
-  # Partial configuration: bucket and region come from backend.hcl
-  # (`tofu init -backend-config=backend.hcl`). See README.md.
+  # The workflow supplies the bucket and region (scripts/ci-tofu.sh).
   backend "s3" {
     key          = "platform/terraform.tfstate"
     encrypt      = true

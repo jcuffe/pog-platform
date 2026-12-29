@@ -15,3 +15,9 @@ variable "noncurrent_version_retention_days" {
   type        = number
   default     = 90
 }
+
+variable "github_repository" {
+  description = "Repository whose approved workflow runs may manage this account, as owner@owner-id/name@repository-id. GitHub identifies repositories created after 15 July 2026 this way: https://docs.github.com/en/actions/reference/security/oidc"
+  type        = string
+  default     = "jcuffe@939223/pog-platform@1484471780"
+}
