@@ -1,6 +1,6 @@
 terraform {
-  # 1.10+ provides native S3 state locking (use_lockfile) without DynamoDB.
-  required_version = ">= 1.10"
+  # 1.12+ can use `aws login` sessions for the S3 backend (docs/aws-account.md).
+  required_version = ">= 1.12"
 
   # Partial configuration: bucket and region come from backend.hcl
   # (`tofu init -backend-config=backend.hcl`). See README.md.

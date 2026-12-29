@@ -67,7 +67,7 @@ flowchart LR
   ```
 
 - A domain (or subdomain) whose NS records you can change
-- CLI tools: `tofu` (1.10 or later), `age`, `sops`, `kubectl`, `flux`, `jq`
+- CLI tools: `tofu` (1.12 or later), `age`, `sops`, `kubectl`, `flux`, `jq`
 
 ## Bootstrap (first time)
 
