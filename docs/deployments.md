@@ -35,6 +35,19 @@ It must have:
 - a secret named `AWS_ACCOUNT_ID` with the 12-digit account ID. It isn't a credential, but
   as a secret it stays out of the public logs.
 
+## Audit trail
+
+[CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/view-cloudtrail-events-console.html)
+records who made each change to the account:
+
+| Who | Appears as |
+| --- | --- |
+| GitHub Actions | role `pog-github-actions`, session `pog.github-<run id>-<job>`. The run ID leads to the run, its commit and who approved it |
+| Claude, through the AWS MCP server | user `pog.claude`, with `invokedBy` set to `aws-mcp.amazonaws.com` |
+| People | their own IAM user, such as `pog.admin` |
+
+GitHub has a role instead of an IAM user because a user would need a stored access key.
+
 ## Settings
 
 The platform's settings include an email address, so they live in the state bucket at

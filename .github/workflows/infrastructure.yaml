@@ -64,6 +64,8 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/pog-github-actions
+          # Names the run in AWS CloudTrail, so every change traces back to its logs.
+          role-session-name: pog.github-${{ github.run_id }}-${{ github.job }}
           aws-region: us-east-1
           mask-aws-account-id: true
       - id: plan
