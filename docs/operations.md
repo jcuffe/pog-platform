@@ -1,5 +1,8 @@
 # Operations runbook
 
+Where this runbook says `tofu apply`, use the
+[infrastructure workflow](deployments.md).
+
 All scripts read `POG_NAME` (default `pog`) and use your normal AWS CLI configuration
 (`AWS_PROFILE`, `AWS_REGION`).
 
@@ -17,8 +20,7 @@ The kubeconfig holds no credentials: `kubectl` gets a short-lived token from the
 each time. Two things control access:
 
 - **Network:** your public IP must be in `api_allowed_cidrs`. If it changes, update
-  `terraform.tfvars` and run `tofu apply`. That works from any IP, because it talks to AWS
-  rather than to the cluster.
+  `platform.tfvars` and [run the workflow](deployments.md#settings).
 - **Identity:** the IAM identity that created the cluster is its administrator. Grant
   others access with `aws_eks_access_entry` and `aws_eks_access_policy_association`.
 
@@ -187,23 +189,6 @@ issued again, so repeated rebuilds can hit Let's Encrypt's production rate limit
 | Site unreachable | Target health: `aws elbv2 describe-target-health --target-group-arn ARN`. Unhealthy targets mean Traefik isn't running or its NodePorts don't match `loadbalancer.tf`. |
 | App returns 404 | `kubectl describe httproute -n myapp`. `NotAllowedByListeners` means the namespace label doesn't match the app's listener in `gateway.yaml`. |
 | No HTTPS certificate | `kubectl get certificate,certificaterequest,order,challenge -A`, then `kubectl describe challenge -A`. The usual cause is DNS not delegated yet (`dig hello.<domain>` must return the load balancer's addresses). |
-
-## Recovering bootstrap state
-
-`infra/bootstrap` keeps its state locally, and the state describes only the state bucket.
-On a new machine, or if the file is lost, re-adopt the bucket:
-
-```bash
-tofu -chdir=infra/bootstrap init
-```
-
-```bash
-tofu -chdir=infra/bootstrap import aws_s3_bucket.state "pog-tfstate-$(aws sts get-caller-identity --query Account --output text)-us-east-1"
-```
-
-```bash
-tofu -chdir=infra/bootstrap apply
-```
 
 ## Using a private repository
 

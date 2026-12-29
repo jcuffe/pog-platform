@@ -1,0 +1,83 @@
+# Runs OpenTofu against AWS. See docs/deployments.md.
+#
+# Both jobs use the `production` environment, so each waits for approval, and
+# only they can assume the AWS role. This repository's logs are public, so plans
+# go to the private state bucket and the logs show only a summary.
+name: infrastructure
+
+on:
+  push:
+    branches: [main]
+    paths: ["infra/**"]
+  workflow_dispatch:
+    inputs:
+      stack:
+        description: Stack to plan and apply
+        type: choice
+        options: [platform, bootstrap]
+
+permissions: {}
+
+concurrency:
+  group: infrastructure
+  cancel-in-progress: false
+
+jobs:
+  select:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      stack: ${{ steps.select.outputs.stack }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: select
+        env:
+          REQUESTED: ${{ inputs.stack }}
+          BEFORE: ${{ github.event.before }}
+        run: scripts/ci-tofu.sh select
+
+  plan:
+    needs: select
+    if: needs.select.outputs.stack != ''
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STACK: ${{ needs.select.outputs.stack }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2
+        with:
+          tofu_version: 1.13.11
+          tofu_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/pog-github-actions
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - id: plan
+        run: scripts/ci-tofu.sh "$GITHUB_JOB"
+
+  apply:
+    needs: [select, plan]
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STACK: ${{ needs.select.outputs.stack }}
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+    steps: *steps

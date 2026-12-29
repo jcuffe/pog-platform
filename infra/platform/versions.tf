@@ -2,8 +2,7 @@ terraform {
   # 1.10+ provides native S3 state locking (use_lockfile) without DynamoDB.
   required_version = ">= 1.10"
 
-  # Partial configuration: bucket and region come from backend.hcl
-  # (`tofu init -backend-config=backend.hcl`). See README.md.
+  # The workflow supplies the bucket and region (scripts/ci-tofu.sh).
   backend "s3" {
     key          = "platform/terraform.tfstate"
     encrypt      = true

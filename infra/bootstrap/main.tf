@@ -1,10 +1,16 @@
-# Bootstrap stack: creates the S3 bucket that holds OpenTofu state for every
-# other stack. It uses local state on purpose (chicken-and-egg). That state
-# only describes this bucket, so losing it is harmless; see
-# docs/operations.md "Recovering bootstrap state".
+# Bootstrap stack: what OpenTofu needs before it can run from GitHub Actions.
+# This is the S3 bucket that holds state for every stack, this one included, and
+# the role that lets approved workflow runs manage the account.
 
 terraform {
   required_version = ">= 1.10"
+
+  # The workflow supplies the bucket and region (scripts/ci-tofu.sh).
+  backend "s3" {
+    key          = "bootstrap/terraform.tfstate"
+    encrypt      = true
+    use_lockfile = true
+  }
 
   required_providers {
     aws = {
