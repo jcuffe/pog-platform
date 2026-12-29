@@ -1,5 +1,5 @@
 terraform {
-  # 1.12+ can use `aws login` sessions for the S3 backend (docs/aws-account.md).
+  # Keep in step with the version CI and scripts/install-tofu.sh use.
   required_version = ">= 1.12"
 
   # The workflow supplies the bucket and region (scripts/ci-tofu.sh).

@@ -43,41 +43,73 @@ neither, and either one
 [ends free credits](https://docs.aws.amazon.com/singlesignon/latest/userguide/get-set-up-for-idc.html).
 Add them when you need a second account or more people.
 
-## 2. Secure it
+## 2. Create the users
 
-1. Sign in as the root user and
-   [turn on MFA](https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-mfa-for-root.html).
-   Never create root access keys.
+A new account needs three users. The first comes with the account; you create the other two.
+OpenTofu creates everything else.
+
+| User | Created by | Used for |
+| --- | --- | --- |
+| 1. root | AWS, at sign-up | Creating `pog.admin`, then never again |
+| 2. `pog.admin` | root | You, in the AWS console. It manages the other users |
+| 3. `pog.tofu` | `pog.admin` | Only running `scripts/bootstrap-aws.sh`, so the audit trail separates it from your own work |
+
+**As root:**
+
+1. [Turn on MFA](https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-mfa-for-root.html)
+   for root. Never create root access keys.
 2. Under **Account**, turn on **IAM user and role access to billing information**.
-3. In IAM, create a user for yourself with console access and these managed policies:
-   `AdministratorAccess` and `SignInLocalDevelopmentAccess`. Turn on MFA for it, and
-   **don't create access keys**.
-4. Sign out of root, and use the IAM user from now on.
+3. In IAM, create the user `pog.admin` with console access and the managed policy
+   `AdministratorAccess`.
+4. Sign out of root for good.
 
-## 3. Optional: use the AWS CLI on your computer
+**As `pog.admin`:**
 
-Infrastructure changes [run in GitHub Actions](deployments.md), so you only need this for
-hands-on work.
+1. Turn on MFA for `pog.admin`.
+2. In IAM, create the user `pog.tofu`, also with console access and `AdministratorAccess`.
+   It needs that much because it creates an administrator role for GitHub Actions.
 
-[`aws login`](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html)
-needs AWS CLI 2.32.0 or later. It signs in through the browser, lasts up to 12 hours and
-stores no long-lived keys. The named profile keeps this account apart from any other.
+Then sign in as `pog.tofu` once, in a private window, and turn on MFA for it. **Don't create
+access keys for any of these users.** Nothing here needs them.
 
-```bash
-aws login --profile pog
-```
+## 3. Pre-bootstrap: create the state bucket and GitHub's access
 
-Choose `us-east-1`, then select the profile in each new terminal:
+GitHub Actions can't run OpenTofu until there is a bucket for its state and a role it can
+use. `infra/bootstrap` describes both, and `scripts/bootstrap-aws.sh` creates them.
 
-```bash
-export AWS_PROFILE=pog
-```
+Run it in [CloudShell](https://aws.amazon.com/documentation-overview/cloudshell/), a terminal
+in the AWS console that uses the access of whoever is signed in. That way nothing is
+installed on your computer and no credentials are copied.
 
-Check that this shows the **new** account's ID before creating anything:
+1. Sign in to the console **as `pog.tofu`**, choose the **us-east-1** region and open
+   CloudShell.
+2. Get this repository and OpenTofu:
 
-```bash
-aws sts get-caller-identity
-```
+   ```bash
+   git clone https://github.com/jcuffe/pog-platform.git && cd pog-platform
+   ```
+
+   ```bash
+   scripts/install-tofu.sh
+   ```
+
+3. Create the resources. OpenTofu shows its plan, which should be `10 to add`, and waits for
+   you to type `yes`:
+
+   ```bash
+   scripts/bootstrap-aws.sh up
+   ```
+
+   If it is interrupted, run it again in the same place. Until it finishes, the only record
+   of what it created is `infra/bootstrap/terraform.tfstate` in CloudShell.
+
+4. In GitHub, set up the [`production` environment](deployments.md#how-access-works).
+   **Add the required reviewer before the secret**: with the secret but no reviewer,
+   workflow runs could change AWS without your approval.
+
+Run `up` again whenever `infra/bootstrap` changes, after a `git pull`. GitHub Actions doesn't
+manage that stack, so its own access changes only when you change it. To remove everything,
+see [Tearing down](operations.md#tearing-down).
 
 ## 4. Check credits and quotas
 
@@ -86,7 +118,7 @@ aws sts get-caller-identity
    Credits last weeks at our costs, so spend no effort beyond the quick ones.
 2. If the organization is an eligible startup,
    [apply for Activate](https://aws.amazon.com/startups/credits) now.
-3. Look up the vCPU quotas, Spot first and then On-Demand:
+3. In CloudShell, look up the vCPU quotas, Spot first and then On-Demand:
 
    ```bash
    aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08 --query Quota.Value
@@ -104,7 +136,7 @@ aws sts get-caller-identity
 ## 5. Provision
 
 Follow the [bootstrap steps](../README.md#bootstrap-first-time). Charges start when the
-cluster is created, at about $0.17 an hour. Set `budget_alert_email` in `terraform.tfvars`
+cluster is created, at about $0.17 an hour. Set `budget_alert_email` in `platform.tfvars`
 so that AWS emails you before spending passes the budget.
 
 To stop the charges after a trial run, use

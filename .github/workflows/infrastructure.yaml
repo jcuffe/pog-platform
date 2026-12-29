@@ -1,4 +1,4 @@
-# Runs OpenTofu against AWS. See docs/deployments.md.
+# Creates, changes and destroys the platform with OpenTofu. See docs/deployments.md.
 #
 # Both jobs use the `production` environment, so each waits for approval, and
 # only they can assume the AWS role. This repository's logs are public, so plans
@@ -8,13 +8,13 @@ name: infrastructure
 on:
   push:
     branches: [main]
-    paths: ["infra/**"]
+    paths: ["infra/platform/**"]
   workflow_dispatch:
     inputs:
-      stack:
-        description: Stack to plan and apply
-        type: choice
-        options: [platform, bootstrap]
+      destroy:
+        description: Destroy the whole platform
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -23,40 +23,24 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  select:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    outputs:
-      stack: ${{ steps.select.outputs.stack }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - id: select
-        env:
-          REQUESTED: ${{ inputs.stack }}
-          BEFORE: ${{ github.event.before }}
-        run: scripts/ci-tofu.sh select
-
   plan:
-    needs: select
-    if: needs.select.outputs.stack != ''
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
       id-token: write
-    env:
-      STACK: ${{ needs.select.outputs.stack }}
-      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
     outputs:
       changes: ${{ steps.plan.outputs.changes }}
     steps: &steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # Without the secret, the environment probably isn't protected yet either.
+      - name: Check that the environment is set up
+        env:
+          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+        run: |
+          [ -n "$AWS_ACCOUNT_ID" ] || { echo "::error::Set up the production environment first: docs/aws-account.md"; exit 1; }
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2
         with:
           tofu_version: 1.13.11
@@ -69,17 +53,16 @@ jobs:
           aws-region: us-east-1
           mask-aws-account-id: true
       - id: plan
+        env:
+          DESTROY: ${{ inputs.destroy }}
         run: scripts/ci-tofu.sh "$GITHUB_JOB"
 
   apply:
-    needs: [select, plan]
+    needs: plan
     if: needs.plan.outputs.changes == 'true'
     runs-on: ubuntu-latest
     environment: production
     permissions:
       contents: read
       id-token: write
-    env:
-      STACK: ${{ needs.select.outputs.stack }}
-      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
     steps: *steps

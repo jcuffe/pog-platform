@@ -1,11 +1,14 @@
 # Bootstrap stack: what OpenTofu needs before it can run from GitHub Actions.
 # This is the S3 bucket that holds state for every stack, this one included, and
 # the role that lets approved workflow runs manage the account.
+#
+# Run it with scripts/bootstrap-aws.sh, which handles where the state lives.
 
 terraform {
-  required_version = ">= 1.10"
+  # Keep in step with the version CI and scripts/install-tofu.sh use.
+  required_version = ">= 1.12"
 
-  # The workflow supplies the bucket and region (scripts/ci-tofu.sh).
+  # scripts/bootstrap-aws.sh supplies the bucket and region.
   backend "s3" {
     key          = "bootstrap/terraform.tfstate"
     encrypt      = true
@@ -32,20 +35,15 @@ provider "aws" {
   }
 }
 
-data "aws_caller_identity" "current" {}
-
-locals {
-  # Account ID and region make the name globally unique and deterministic, so
-  # it can always be reconstructed.
-  bucket_name = "${var.name}-tfstate-${data.aws_caller_identity.current.account_id}-${var.region}"
-}
-
 resource "aws_s3_bucket" "state" {
-  bucket = local.bucket_name
+  # AWS adds a unique ending. A fixed name would block a rebuild, because a
+  # deleted bucket's name can stay unavailable for days. The scripts find the
+  # bucket by this prefix.
+  bucket_prefix = "${var.name}-tfstate-"
 
-  lifecycle {
-    prevent_destroy = true
-  }
+  # AWS refuses to delete a bucket that holds objects. Only a deliberate
+  # teardown overrides that.
+  force_destroy = var.allow_destroy
 }
 
 resource "aws_s3_bucket_ownership_controls" "state" {

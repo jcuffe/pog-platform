@@ -21,3 +21,13 @@ need() {
     command -v "$cmd" >/dev/null || die "'$cmd' is required but not installed"
   done
 }
+
+# Prints the name of the state bucket, or nothing if there is none. Its ending
+# is generated, so look it up among this account's buckets.
+state_bucket() {
+  local names
+  names=$(aws s3api list-buckets --prefix "$POG_NAME-tfstate-" --query 'Buckets[].Name' --output text) || die "could not list S3 buckets"
+  [ "$names" != None ] || names=
+  [ "$(wc -w <<<"$names")" -le 1 ] || die "found several state buckets: $names"
+  echo "$names"
+}
