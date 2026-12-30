@@ -121,7 +121,7 @@ in-cluster Secret with `scripts/bootstrap-flux.sh`, then drop the old recipient.
 | **Flux** | With the new `flux` CLI: `flux install --export --components=source-controller,kustomize-controller,helm-controller,notification-controller > clusters/pog/flux-system/gotk-components.yaml`, then commit. Flux upgrades itself. | Brief controller restart; apps keep running |
 | **Traefik / cert-manager** | Bump `ref.tag` in the `OCIRepository` (`infrastructure/controllers/*.yaml`) after reading the chart's release notes. | Rolling restart |
 | **Gateway API** | Bump the `gateway-api` tag in `clusters/pog/infrastructure.yaml`, to a version that both Traefik and cert-manager support. | None |
-| **AWS provider** | `tofu -chdir=infra/platform init -upgrade`, then commit `.terraform.lock.hcl` (likewise in `infra/bootstrap`). | None |
+| **AWS provider** | `tofu -chdir=infra/platform init -upgrade`, then commit `.terraform.lock.hcl`. | None |
 
 ```bash
 aws eks describe-addon-versions --kubernetes-version 1.37 --addon-name coredns --query 'addons[0].addonVersions[].[addonVersion,compatibilities[0].defaultVersion]' --output table
@@ -211,18 +211,18 @@ expect to come back.
 2. **Delete the SOPS key**, which OpenTofu doesn't own: the SSM parameter
    `/pog/flux/sops-age-key`. First save a copy, or the encrypted secrets in git can never be
    read again.
-3. **Delete the state bucket and GitHub's access.** Save a copy of `config/platform.tfvars`
-   from the bucket if you want to reuse it. Then, in CloudShell as `pog.tofu`:
+3. **Delete the state bucket and GitHub's access**, once the platform is gone. Nothing checks
+   that for you, and without the state OpenTofu can't destroy the platform. As `pog.admin`:
 
-   ```bash
-   scripts/bootstrap-aws.sh down
-   ```
-
-   It refuses to run while the platform still exists. If the repository or OpenTofu is no
-   longer in CloudShell, repeat the
-   [setup steps](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access)
-   first.
-4. Optionally, delete the `pog.tofu` user as `pog.admin`.
+   1. In S3, open the bucket whose name starts with `pog-tfstate-`. Save a copy of
+      `config/platform.tfvars` if you want to reuse it.
+   2. [Empty the bucket](https://docs.aws.amazon.com/AmazonS3/latest/userguide/empty-bucket.html).
+      This can't be undone. CloudFormation can't delete a bucket that still holds anything.
+   3. In CloudFormation, select the `pog-foundation` stack. Turn off its termination
+      protection, then delete it. If it ends in `DELETE_FAILED`, empty the bucket again and
+      repeat the deletion.
+   4. Empty and delete the bucket that CloudFormation made for uploaded templates. Its name
+      starts with `cf-templates-`.
 
 To come back, start again from
 [pre-bootstrap](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access).

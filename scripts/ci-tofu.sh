@@ -13,7 +13,7 @@ source scripts/lib.sh
 mode=${1:-}
 [[ $mode == plan || $mode == apply ]] || die "usage: $0 plan|apply"
 bucket=$(state_bucket)
-[ -n "$bucket" ] || die "no state bucket in this account; run scripts/bootstrap-aws.sh up"
+[ -n "$bucket" ] || die "no state bucket in this account; deploy the foundation first: docs/aws-account.md"
 run=s3://$bucket/runs/$GITHUB_RUN_ID
 work=$(mktemp -d)
 : >"$work/$mode.txt"

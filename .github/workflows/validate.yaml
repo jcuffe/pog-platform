@@ -26,6 +26,9 @@ jobs:
           curl -sSfL "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz" \
             | sudo tar -xz -C /usr/local/bin kubeconform
 
+      - name: Install cfn-lint
+        run: pipx install cfn-lint==1.64.0
+
       # kubectl and shellcheck come preinstalled on GitHub's Ubuntu runners.
-      - name: Validate OpenTofu, shell scripts and Kubernetes manifests
+      - name: Validate OpenTofu, CloudFormation, shell scripts and Kubernetes manifests
         run: scripts/validate.sh
