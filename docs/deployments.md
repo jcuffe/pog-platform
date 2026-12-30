@@ -4,7 +4,7 @@ OpenTofu runs in GitHub Actions (`.github/workflows/infrastructure.yaml`), so no
 AWS credentials or tools on their own computer. Apps don't use this workflow: Flux picks
 them up from `main`.
 
-1. Open a pull request that changes `infra/`, and merge it into `main`.
+1. Open a pull request that changes `infra/platform/`, and merge it into `main`.
 2. Approve the **plan** job. It works out what would change and applies nothing.
 3. Read the full plan (see below), then approve the **apply** job, which applies exactly
    that plan. It is skipped when there are no changes.
@@ -12,14 +12,15 @@ them up from `main`.
 To run it without a change, use **Actions → infrastructure → Run workflow**. GitHub offers
 that only for workflows on the default branch.
 
-One run handles one stack. If a push changes both, `bootstrap` runs, and you start
-`platform` by hand afterwards.
+The workflow manages only `infra/platform`. The state bucket and the workflow's own access
+(`infra/bootstrap`) are
+[created by hand](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access).
 
 ## Reading a plan
 
 This repository's logs are public, so they show only a summary such as
 `Plan: 3 to add, 0 to change, 0 to destroy.` The full output is in the private state
-bucket, under `runs/<stack>/<run id>/`: `plan.txt` and `apply.txt`. Open them in the S3
+bucket, under `runs/<run id>/`: `plan.txt` and `apply.txt`. Open them in the S3
 console.
 
 ## How access works
@@ -43,8 +44,9 @@ records who made each change to the account:
 | Who | Appears as |
 | --- | --- |
 | GitHub Actions | role `pog-github-actions`, session `pog.github-<run id>-<job>`. The run ID leads to the run, its commit and who approved it |
-| Claude, through the AWS MCP server | user `pog.claude`, with `invokedBy` set to `aws-mcp.amazonaws.com` |
+| `scripts/bootstrap-aws.sh` | user `pog.tofu` |
 | People | their own IAM user, such as `pog.admin` |
+| Claude, through the AWS MCP server | whichever user connected it, with `invokedBy` set to `aws-mcp.amazonaws.com` |
 
 GitHub has a role instead of an IAM user because a user would need a stored access key.
 
@@ -55,9 +57,8 @@ The platform's settings include an email address, so they live in the state buck
 bucket keeps old versions. After changing the file, run the workflow by hand for
 `platform`.
 
-## Setting up another account
+## Using another repository
 
-The state bucket, GitHub's identity provider and the role have to exist before the
-workflow can run. `infra/bootstrap` describes them. Create them once with an administrator's
-credentials, then let the workflow adopt them with `import` blocks for each resource in
-that stack. `github_repository` in `infra/bootstrap/variables.tf` must match the repository.
+GitHub's role trusts one repository, by name and numeric ID. For a fork or a new repository,
+change `github_repository` in `infra/bootstrap/variables.tf`, then run
+`scripts/bootstrap-aws.sh up`.

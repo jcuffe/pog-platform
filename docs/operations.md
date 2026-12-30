@@ -201,10 +201,29 @@ Flux currently clones this repository anonymously. To make it private:
 
 ## Tearing down
 
-```bash
-tofu -chdir=infra/platform destroy
-```
+Do these in order. The first step stops almost all charges, and you can stop there if you
+expect to come back.
 
-Then delete what OpenTofu doesn't own: the SSM parameter `/pog/flux/sops-age-key`. Keep a
-copy of the age key for as long as you want to read the secrets in git. The state bucket is
-protected by `prevent_destroy`.
+1. **Destroy the platform.** Go to **Actions → infrastructure → Run workflow**, select
+   **Destroy the whole platform**, and approve both jobs after reading the plan. If deleting
+   the Route53 zone fails because it still has records, delete those records in the console
+   and run it again.
+2. **Delete the SOPS key**, which OpenTofu doesn't own: the SSM parameter
+   `/pog/flux/sops-age-key`. First save a copy, or the encrypted secrets in git can never be
+   read again.
+3. **Delete the state bucket and GitHub's access.** Save a copy of `config/platform.tfvars`
+   from the bucket if you want to reuse it. Then, in CloudShell as `pog.tofu`:
+
+   ```bash
+   scripts/bootstrap-aws.sh down
+   ```
+
+   It refuses to run while the platform still exists. If the repository or OpenTofu is no
+   longer in CloudShell, repeat the
+   [setup steps](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access)
+   first.
+4. Optionally, delete the `pog.tofu` user as `pog.admin`.
+
+To come back, start again from
+[pre-bootstrap](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access).
+The new Route53 zone has different name servers, so the domain must be delegated again.

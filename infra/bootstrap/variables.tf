@@ -21,3 +21,9 @@ variable "github_repository" {
   type        = string
   default     = "jcuffe@939223/pog-platform@1484471780"
 }
+
+variable "allow_destroy" {
+  description = "Lets the state bucket be deleted along with everything in it. Set only by `scripts/bootstrap-aws.sh down`."
+  type        = bool
+  default     = false
+}

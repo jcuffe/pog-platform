@@ -27,7 +27,9 @@ for stack in infra/bootstrap infra/platform; do
 done
 
 section "OpenTofu: tests (mocked AWS provider)"
-tofu -chdir=infra/platform test
+for stack in infra/bootstrap infra/platform; do
+  tofu -chdir="$stack" test
+done
 
 # ---------------------------------------------------------------------------
 section "Shell: operator scripts"

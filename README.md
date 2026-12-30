@@ -43,13 +43,13 @@ flowchart LR
 
 | Path | What | Managed by |
 | --- | --- | --- |
-| `infra/bootstrap/` | S3 bucket for OpenTofu state, and the role GitHub Actions uses | GitHub Actions |
+| `infra/bootstrap/` | S3 bucket for OpenTofu state, and the role GitHub Actions uses | you, with `scripts/bootstrap-aws.sh` |
 | `infra/platform/` | VPC, EKS cluster and add-ons, node group, load balancer, IAM, Route53, node patching, budget | GitHub Actions |
 | `clusters/pog/` | Flux entry point for this cluster: Flux itself plus the reconciliation order | Flux |
 | `infrastructure/controllers/` | Traefik and cert-manager Helm releases | Flux |
 | `infrastructure/configs/` | The public `Gateway` (one listener per app) and Let's Encrypt `ClusterIssuer`s | Flux |
 | `apps/` | Applications, one directory each (`hello` is the example) | Flux |
-| `scripts/` | Operator helpers: Flux bootstrap, kubeconfig, SOPS key setup, validation | you |
+| `scripts/` | Operator helpers: AWS and Flux bootstrap, kubeconfig, SOPS key setup, validation | you |
 | `docs/` | [AWS account setup](docs/aws-account.md), [deploying infrastructure](docs/deployments.md), [architecture & decisions](docs/architecture.md), [operations runbook](docs/operations.md) | |
 
 ## Prerequisites
@@ -73,8 +73,9 @@ flowchart LR
 
 **0. Merge this repository into `main`.** Flux tracks that branch.
 
-**1. Connect GitHub to AWS.** Create the state bucket and GitHub's role, and protect the
-`production` environment: [deploying infrastructure](docs/deployments.md).
+**1. Pre-bootstrap.** In a new account, create the `pog.admin` and `pog.tofu` users. Then, as
+`pog.tofu`, create the state bucket and GitHub's access, and protect the `production`
+environment: [setting up the AWS account](docs/aws-account.md#2-create-the-users).
 
 **2. Create the SOPS key.** This stores the age private key in SSM and writes its public
 key into `.sops.yaml`. Back up the private key as the script suggests.

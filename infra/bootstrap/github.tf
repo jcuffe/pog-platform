@@ -34,10 +34,6 @@ resource "aws_iam_role" "github_actions" {
       }
     }]
   })
-
-  lifecycle {
-    prevent_destroy = true
-  }
 }
 
 # The platform stack creates networks, clusters and IAM roles, so anything much
