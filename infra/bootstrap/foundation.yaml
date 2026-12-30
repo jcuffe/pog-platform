@@ -1,0 +1,125 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: What OpenTofu needs before it can run from GitHub Actions. See docs/aws-account.md in the pog-platform repository.
+
+# A person deploys this by hand, once per account. OpenTofu creates everything
+# else. Merging a change to this file doesn't deploy it.
+
+Parameters:
+  Name:
+    Type: String
+    Default: pog
+    AllowedPattern: "[a-z][a-z0-9-]{0,17}"
+    Description: Prefix for resource names. Must match the platform's name.
+  GitHubRepository:
+    Type: String
+    Default: jcuffe@939223/pog-platform@1484471780
+    # Repositories created after 15 July 2026 identify themselves this way:
+    # https://docs.github.com/en/actions/reference/security/oidc
+    Description: Repository that may manage this account, as owner@owner-id/name@repository-id.
+
+Resources:
+  # Holds OpenTofu's state, the platform's settings and the output of each run.
+  StateBucket:
+    Type: AWS::S3::Bucket
+    # AWS refuses to delete a bucket that holds objects, so deleting the stack
+    # can't delete state.
+    DeletionPolicy: Delete
+    UpdateReplacePolicy: Retain
+    Properties:
+      # Ends in the stack's unique ID. A fixed name would block a rebuild,
+      # because a deleted bucket's name can stay unavailable for days. The
+      # scripts find the bucket by the start of its name.
+      BucketName: !Sub
+        - ${Name}-tfstate-${StackUuid}
+        - StackUuid: !Select [2, !Split ["/", !Ref AWS::StackId]]
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      # Old versions are the undo history for state.
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-state-versions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 90
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      Tags:
+        - {Key: Project, Value: !Ref Name}
+        - {Key: Stack, Value: bootstrap}
+        - {Key: ManagedBy, Value: cloudformation}
+
+  StateBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref StateBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt StateBucket.Arn
+              - !Sub ${StateBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: "false"
+
+  # Lets GitHub Actions use the role below with short-lived credentials and no
+  # stored key.
+  GitHubProvider:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList:
+        - sts.amazonaws.com
+      Tags:
+        - {Key: Project, Value: !Ref Name}
+        - {Key: Stack, Value: bootstrap}
+        - {Key: ManagedBy, Value: cloudformation}
+
+  GitHubActionsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub ${Name}-github-actions
+      Description: OpenTofu runs from GitHub Actions, approved in the production environment
+      # The platform includes networks, clusters and IAM roles, so anything much
+      # narrower could grant itself the rest.
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AdministratorAccess
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Ref GitHubProvider
+            Action: sts:AssumeRoleWithWebIdentity
+            # Only this repository, on main, in the environment that requires
+            # approval.
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:ref: refs/heads/main
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:environment:production
+      Tags:
+        - {Key: Project, Value: !Ref Name}
+        - {Key: Stack, Value: bootstrap}
+        - {Key: ManagedBy, Value: cloudformation}
+
+Outputs:
+  StateBucketName:
+    Description: Upload the platform's settings here as config/platform.tfvars.
+    Value: !Ref StateBucket

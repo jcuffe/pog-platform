@@ -13,8 +13,9 @@ To run it without a change, use **Actions → infrastructure → Run workflow**.
 that only for workflows on the default branch.
 
 The workflow manages only `infra/platform`. The state bucket and the workflow's own access
-(`infra/bootstrap`) are
-[created by hand](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access).
+come from a CloudFormation template that
+[you deploy yourself](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access),
+so a workflow run can't be the thing that creates its own access.
 
 ## Reading a plan
 
@@ -27,7 +28,8 @@ console.
 
 GitHub proves which job is running, and AWS returns
 [temporary credentials](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws)
-for the `pog-github-actions` role. No AWS key is stored anywhere. The role is an
+for the `pog-github-actions` role. No AWS key is stored anywhere. AWS accepts only jobs from
+this repository's `main` branch that use the `production` environment. The role is an
 administrator, so **the `production` environment's approval is what protects the account**.
 It must have:
 
@@ -44,7 +46,6 @@ records who made each change to the account:
 | Who | Appears as |
 | --- | --- |
 | GitHub Actions | role `pog-github-actions`, session `pog.github-<run id>-<job>`. The run ID leads to the run, its commit and who approved it |
-| `scripts/bootstrap-aws.sh` | user `pog.tofu` |
 | People | their own IAM user, such as `pog.admin` |
 | Claude, through the AWS MCP server | whichever user connected it, with `invokedBy` set to `aws-mcp.amazonaws.com` |
 
@@ -60,5 +61,5 @@ bucket keeps old versions. After changing the file, run the workflow by hand for
 ## Using another repository
 
 GitHub's role trusts one repository, by name and numeric ID. For a fork or a new repository,
-change `github_repository` in `infra/bootstrap/variables.tf`, then run
-`scripts/bootstrap-aws.sh up`.
+update the `pog-foundation` stack in CloudFormation with a new `GitHubRepository` parameter,
+and change the default in `infra/bootstrap/foundation.yaml` to match.

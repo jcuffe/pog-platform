@@ -43,18 +43,17 @@ neither, and either one
 [ends free credits](https://docs.aws.amazon.com/singlesignon/latest/userguide/get-set-up-for-idc.html).
 Add them when you need a second account or more people.
 
-## 2. Create the users
+## 2. Create your user
 
-A new account needs three users. The first comes with the account; you create the other two.
-OpenTofu creates everything else.
+The account comes with a root user. Use it once, to create an administrator for yourself.
+These are the only two users: GitHub Actions uses a role, so it has no password or key.
 
 | User | Created by | Used for |
 | --- | --- | --- |
-| 1. root | AWS, at sign-up | Creating `pog.admin`, then never again |
-| 2. `pog.admin` | root | You, in the AWS console. It manages the other users |
-| 3. `pog.tofu` | `pog.admin` | Only running `scripts/bootstrap-aws.sh`, so the audit trail separates it from your own work |
+| root | AWS, at sign-up | Creating `pog.admin`, then never again |
+| `pog.admin` | root | You, in the AWS console |
 
-**As root:**
+As root:
 
 1. [Turn on MFA](https://docs.aws.amazon.com/IAM/latest/UserGuide/enable-mfa-for-root.html)
    for root. Never create root access keys.
@@ -63,53 +62,49 @@ OpenTofu creates everything else.
    `AdministratorAccess`.
 4. Sign out of root for good.
 
-**As `pog.admin`:**
-
-1. Turn on MFA for `pog.admin`.
-2. In IAM, create the user `pog.tofu`, also with console access and `AdministratorAccess`.
-   It needs that much because it creates an administrator role for GitHub Actions.
-
-Then sign in as `pog.tofu` once, in a private window, and turn on MFA for it. **Don't create
-access keys for any of these users.** Nothing here needs them.
+Then sign in as `pog.admin` and turn on MFA for it. **Don't create access keys.** Nothing
+here needs them.
 
 ## 3. Pre-bootstrap: create the state bucket and GitHub's access
 
 GitHub Actions can't run OpenTofu until there is a bucket for its state and a role it can
-use. `infra/bootstrap` describes both, and `scripts/bootstrap-aws.sh` creates them.
+use. One CloudFormation template,
+[`infra/bootstrap/foundation.yaml`](../infra/bootstrap/foundation.yaml), describes both. You
+deploy it in the browser, and AWS keeps track of what it created. CloudFormation
+[adds no charge](https://aws.amazon.com/cloudformation/pricing/) for this.
 
-Run it in [CloudShell](https://aws.amazon.com/documentation-overview/cloudshell/), a terminal
-in the AWS console that uses the access of whoever is signed in. That way nothing is
-installed on your computer and no credentials are copied.
+First, in GitHub, set up the [`production` environment](deployments.md#how-access-works)
+with its required reviewer and branch limit, but **not its secret yet**. The template's role
+is an administrator, and the reviewer is what guards it.
 
-1. Sign in to the console **as `pog.tofu`**, choose the **us-east-1** region and open
-   CloudShell.
-2. Get this repository and OpenTofu:
+Then, as `pog.admin`:
 
-   ```bash
-   git clone https://github.com/jcuffe/pog-platform.git && cd pog-platform
-   ```
+1. Read the template on `main`, then download it with GitHub's **Download raw file** button.
+2. Open [CloudFormation in us-east-1](https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1).
+   Choose **Create stack → With new resources (standard)**, then **Choose an existing
+   template → Upload a template file**.
+3. Name the stack `pog-foundation` and keep the default parameters.
+4. On the stack options page, tick the box that acknowledges IAM resources, and leave the
+   rest as it is.
+5. On the review page, choose **Create change set**. It should list four additions and
+   nothing else: `StateBucket`, `StateBucketPolicy`, `GitHubProvider` and
+   `GitHubActionsRole`. If so, execute it.
+6. Wait for `CREATE_COMPLETE`. The bucket's name is on the **Outputs** tab.
+7. Choose **Stack actions → Edit termination protection** and
+   [enable it](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-protect-stacks.html),
+   so that nobody deletes the stack by accident.
 
-   ```bash
-   scripts/install-tofu.sh
-   ```
+If creation fails, CloudFormation removes what it had created. The reason is on the
+**Events** tab. Delete the failed stack before trying again.
 
-3. Create the resources. OpenTofu shows its plan, which should be `10 to add`, and waits for
-   you to type `yes`:
+Finally, add the `AWS_ACCOUNT_ID` secret to the `production` environment.
 
-   ```bash
-   scripts/bootstrap-aws.sh up
-   ```
+**Changing the template later:** merging a change doesn't deploy it. Download the new
+version and create a [change set](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets.html)
+for the `pog-foundation` stack, then review and execute it. To check that nobody has changed
+the resources by hand, use **Stack actions → Detect drift**.
 
-   If it is interrupted, run it again in the same place. Until it finishes, the only record
-   of what it created is `infra/bootstrap/terraform.tfstate` in CloudShell.
-
-4. In GitHub, set up the [`production` environment](deployments.md#how-access-works).
-   **Add the required reviewer before the secret**: with the secret but no reviewer,
-   workflow runs could change AWS without your approval.
-
-Run `up` again whenever `infra/bootstrap` changes, after a `git pull`. GitHub Actions doesn't
-manage that stack, so its own access changes only when you change it. To remove everything,
-see [Tearing down](operations.md#tearing-down).
+To remove everything, see [Tearing down](operations.md#tearing-down).
 
 ## 4. Check credits and quotas
 
@@ -118,20 +113,18 @@ see [Tearing down](operations.md#tearing-down).
    Credits last weeks at our costs, so spend no effort beyond the quick ones.
 2. If the organization is an eligible startup,
    [apply for Activate](https://aws.amazon.com/startups/credits) now.
-3. In CloudShell, look up the vCPU quotas, Spot first and then On-Demand:
+3. In the [Service Quotas console](https://us-east-1.console.aws.amazon.com/servicequotas/home/services/ec2/quotas)
+   for us-east-1, look up these Amazon EC2 quotas:
 
-   ```bash
-   aws service-quotas get-service-quota --service-code ec2 --quota-code L-34B43A08 --query Quota.Value
-   ```
+   | Quota | Code | The platform needs |
+   | --- | --- | --- |
+   | All Standard (A, C, D, H, I, M, R, T, Z) Spot Instance Requests | `L-34B43A08` | 4 |
+   | Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances | `L-1216C47A` | 2 |
 
-   ```bash
-   aws service-quotas get-service-quota --service-code ec2 --quota-code L-1216C47A --query Quota.Value
-   ```
+   If either is lower, request an increase and wait for it before provisioning.
 
-   The platform needs at least 4 Spot and 2 On-Demand. If either is lower, request an
-   increase and wait for it before provisioning.
-
-4. Request the Spot increase in the [prerequisites](../README.md#prerequisites) either way.
+4. Request an increase of the Spot quota to 20 either way. The
+   [prerequisites](../README.md#prerequisites) explain why.
 
 ## 5. Provision
 

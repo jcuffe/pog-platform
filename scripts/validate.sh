@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Offline checks for the whole repository. CI runs this same script.
 #
-# Requires: tofu, kubectl, kubeconform, shellcheck
+# Requires: tofu, cfn-lint, kubectl, kubeconform, shellcheck
 # Optional: KUBECONFORM_SCHEMA_DIR to use a local CRD schema mirror instead of
 #           the datreeio/CRDs-catalog on GitHub.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-for cmd in tofu kubectl kubeconform shellcheck; do
+for cmd in tofu cfn-lint kubectl kubeconform shellcheck; do
   command -v "$cmd" >/dev/null || {
     echo "error: $cmd is required" >&2
     exit 1
@@ -20,16 +20,17 @@ section() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 section "OpenTofu: formatting"
 tofu fmt -check -recursive -diff infra
 
-for stack in infra/bootstrap infra/platform; do
-  section "OpenTofu: validate $stack"
-  tofu -chdir="$stack" init -backend=false -input=false >/dev/null
-  tofu -chdir="$stack" validate
-done
+section "OpenTofu: validate"
+tofu -chdir=infra/platform init -backend=false -input=false >/dev/null
+tofu -chdir=infra/platform validate
 
 section "OpenTofu: tests (mocked AWS provider)"
-for stack in infra/bootstrap infra/platform; do
-  tofu -chdir="$stack" test
-done
+tofu -chdir=infra/platform test
+
+# ---------------------------------------------------------------------------
+section "CloudFormation: foundation template"
+cfn-lint --regions us-east-1 -- infra/bootstrap/foundation.yaml
+echo "cfn-lint passed"
 
 # ---------------------------------------------------------------------------
 section "Shell: operator scripts"

@@ -5,8 +5,9 @@ A Kubernetes platform on AWS for running our web applications.
 - **Cluster:** [Amazon EKS](https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html).
   AWS runs the control plane. Workloads run on three small ARM (Graviton) instances in
   three availability zones: one On-Demand and two Spot, in managed node groups.
-- **Infrastructure as code:** [OpenTofu](https://opentofu.org) creates every AWS resource,
-  from the state bucket to the load balancer and DNS.
+- **Infrastructure as code:** [OpenTofu](https://opentofu.org) creates the AWS resources, from
+  the network to the load balancer and DNS. A small CloudFormation template creates the few
+  things OpenTofu itself needs.
 - **GitOps:** [Flux](https://fluxcd.io) reconciles everything inside the cluster from this
   repository: the [Gateway API](https://gateway-api.sigs.k8s.io)
   ([Traefik](https://traefik.io)), TLS
@@ -43,39 +44,35 @@ flowchart LR
 
 | Path | What | Managed by |
 | --- | --- | --- |
-| `infra/bootstrap/` | S3 bucket for OpenTofu state, and the role GitHub Actions uses | you, with `scripts/bootstrap-aws.sh` |
+| `infra/bootstrap/` | CloudFormation template for what OpenTofu needs first: its state bucket, and the role GitHub Actions uses | you, in the AWS console |
 | `infra/platform/` | VPC, EKS cluster and add-ons, node group, load balancer, IAM, Route53, node patching, budget | GitHub Actions |
 | `clusters/pog/` | Flux entry point for this cluster: Flux itself plus the reconciliation order | Flux |
 | `infrastructure/controllers/` | Traefik and cert-manager Helm releases | Flux |
 | `infrastructure/configs/` | The public `Gateway` (one listener per app) and Let's Encrypt `ClusterIssuer`s | Flux |
 | `apps/` | Applications, one directory each (`hello` is the example) | Flux |
-| `scripts/` | Operator helpers: AWS and Flux bootstrap, kubeconfig, SOPS key setup, validation | you |
+| `scripts/` | Operator helpers: Flux bootstrap, kubeconfig, SOPS key setup, validation | you |
 | `docs/` | [AWS account setup](docs/aws-account.md), [deploying infrastructure](docs/deployments.md), [architecture & decisions](docs/architecture.md), [operations runbook](docs/operations.md) | |
 
 ## Prerequisites
 
-- An AWS account and AWS CLI access as an administrator:
-  [setting up the AWS account](docs/aws-account.md) covers both, and what is free.
-- An EC2 Spot quota increase: request it early, but don't wait for it. The two Spot nodes
+- An AWS account: [setting up the AWS account](docs/aws-account.md) covers it, and what is
+  free.
+- An EC2 Spot quota increase to 20 vCPUs: [request it](docs/aws-account.md#4-check-credits-and-quotas) early, but don't wait for it. The two Spot nodes
   use 4 of the [default 5 vCPUs](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/using-spot-limits.html),
   and the On-Demand node uses 2 of a separate quota. The increase gives EKS room to
   [start a replacement](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html)
-  before AWS reclaims a Spot node:
-
-  ```bash
-  aws service-quotas request-service-quota-increase --service-code ec2 --quota-code L-34B43A08 --desired-value 20
-  ```
-
+  before AWS reclaims a Spot node.
 - A domain (or subdomain) whose NS records you can change
-- CLI tools: `tofu` (1.12 or later), `age`, `sops`, `kubectl`, `flux`, `jq`
+- For steps 2 and 6 only: the AWS CLI signed in as an administrator, `age`, `sops`,
+  `kubectl`, `flux` and `jq`
 
 ## Bootstrap (first time)
 
 **0. Merge this repository into `main`.** Flux tracks that branch.
 
-**1. Pre-bootstrap.** In a new account, create the `pog.admin` and `pog.tofu` users. Then, as
-`pog.tofu`, create the state bucket and GitHub's access, and protect the `production`
-environment: [setting up the AWS account](docs/aws-account.md#2-create-the-users).
+**1. Pre-bootstrap.** Create your `pog.admin` user, protect the `production` environment in
+GitHub, and deploy one CloudFormation template:
+[setting up the AWS account](docs/aws-account.md#2-create-your-user).
 
 **2. Create the SOPS key.** This stores the age private key in SSM and writes its public
 key into `.sops.yaml`. Back up the private key as the script suggests.
@@ -86,12 +83,9 @@ scripts/sops-init.sh
 
 **3. Configure.** Fill in a copy of `infra/platform/terraform.tfvars.example` and upload it
 to the state bucket as `config/platform.tfvars`. Set `domain`, `acme_email` and
-`api_allowed_cidrs`. If the account has used Spot before, check for its service role. If
-this command finds it, set `create_spot_service_linked_role = false`:
-
-```bash
-aws iam get-role --role-name AWSServiceRoleForEC2Spot
-```
+`api_allowed_cidrs`. If the account has used Spot before, search the IAM console's **Roles**
+page for `AWSServiceRoleForEC2Spot`. If it exists, set
+`create_spot_service_linked_role = false`.
 
 Commit and push `.sops.yaml`.
 
@@ -138,6 +132,7 @@ every push to `main` (`.github/workflows/validate.yaml`). It checks:
 - OpenTofu tests against a mocked AWS provider. These pin the security, cost and
   availability properties: nodes reachable only from the load balancer, IMDSv2 with hop
   limit 1, no paid extended support, one On-Demand and two Spot nodes, three zones.
+- cfn-lint on the CloudFormation template
 - shellcheck on all operator scripts
 - `kustomize build` plus kubeconform schema checks of every manifest
 - a guard that fails if a plaintext `Secret` is ever committed

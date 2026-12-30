@@ -1,5 +1,5 @@
 terraform {
-  # Keep in step with the version CI and scripts/install-tofu.sh use.
+  # CI pins the exact version (.github/workflows/).
   required_version = ">= 1.12"
 
   # The workflow supplies the bucket and region (scripts/ci-tofu.sh).
