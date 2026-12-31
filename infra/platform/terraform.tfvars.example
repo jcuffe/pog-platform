@@ -8,8 +8,8 @@ acme_email = "you@example.com"
 # Your public IP (curl https://checkip.amazonaws.com), as a /32
 api_allowed_cidrs = ["203.0.113.4/32"]
 
-# region             = "us-east-1"
-# availability_zones = ["us-east-1a", "us-east-1b", "us-east-1c"] # pin after the first apply
+# region             = "us-west-1"
+# availability_zones = ["us-west-1a", "us-west-1c"] # copy the output after the first apply
 # kubernetes_version = "1.37"
 # on_demand_node_count = 1
 # spot_node_count      = 2

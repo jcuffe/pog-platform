@@ -1,4 +1,4 @@
-# Worker nodes: two managed node groups, together one small instance per zone.
+# Worker nodes: two managed node groups, together three small instances.
 # EKS creates, drains and replaces the instances.
 #   on_demand  1 node that AWS can't reclaim, covered by the t4g.small free trial
 #   spot       2 cheaper nodes that AWS can reclaim
@@ -52,11 +52,13 @@ locals {
   }
 
   # Each group balances only its own nodes across zones, so give the groups
-  # different zones: On-Demand gets the first ones and Spot the rest.
+  # different zones where there are enough: On-Demand gets the first ones and
+  # Spot the rest. With two zones, Spot uses both. A Spot shortage in one zone
+  # then can't take out every Spot node.
   on_demand_zone_count = min(var.on_demand_node_count, length(local.availability_zones))
   on_demand_zones      = slice(local.availability_zones, 0, local.on_demand_zone_count)
   remaining_zones      = slice(local.availability_zones, local.on_demand_zone_count, length(local.availability_zones))
-  spot_zones           = length(local.remaining_zones) > 0 ? local.remaining_zones : local.availability_zones
+  spot_zones           = length(local.remaining_zones) >= min(2, max(1, var.spot_node_count)) ? local.remaining_zones : local.availability_zones
 
   node_groups = merge(
     { for group in aws_eks_node_group.on_demand : "on_demand" => group },

@@ -5,7 +5,8 @@
 data "aws_availability_zones" "available" {
   state = "available"
 
-  # EKS cannot place its control plane interfaces in these zones:
+  # EKS cannot place its control plane interfaces in these zones, one of which
+  # is in us-west-1 (the us-east-1 entry only matters if we move there):
   # https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html
   exclude_zone_ids = ["use1-az3", "usw1-az2", "cac1-az3"]
 
@@ -44,6 +45,13 @@ resource "aws_vpc" "this" {
   enable_dns_hostnames = true
 
   tags = { Name = var.name }
+
+  lifecycle {
+    precondition {
+      condition     = length(local.availability_zones) >= 2
+      error_message = "EKS needs two availability zones, but this account has only ${length(local.availability_zones)} usable in ${var.region}."
+    }
+  }
 }
 
 # Strip all rules from the VPC's default security group so nothing can

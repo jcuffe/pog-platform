@@ -14,13 +14,13 @@ variable "name" {
 }
 
 variable "region" {
-  description = "AWS region."
+  description = "AWS region. The state bucket is in the same one, so also change `aws-region` in .github/workflows/infrastructure.yaml."
   type        = string
-  default     = "us-east-1"
+  default     = "us-west-1"
 }
 
 variable "availability_zones" {
-  description = "Zones for the cluster and its nodes. When null, the first three that support EKS and offer every type in `instance_types`. Pin this after the first apply, so a change in AWS's offerings can't move subnets."
+  description = "Zones for the cluster and its nodes. When null, up to three that support EKS and offer every type in `instance_types`. us-west-1 has two for newer accounts. Pin this after the first apply, so a change in AWS's offerings can't move subnets."
   type        = list(string)
   default     = null
 
