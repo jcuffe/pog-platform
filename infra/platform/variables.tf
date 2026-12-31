@@ -60,14 +60,10 @@ variable "kubernetes_version" {
   default     = "1.37"
 }
 
-variable "api_allowed_cidrs" {
-  description = "Networks that may reach the public Kubernetes API endpoint, e.g. [\"203.0.113.4/32\"]. AWS IAM still authenticates every request."
+variable "cluster_admin_users" {
+  description = "IAM users who administer the cluster, besides GitHub Actions. They must already exist."
   type        = list(string)
-
-  validation {
-    condition     = length(var.api_allowed_cidrs) > 0 && alltrue([for c in var.api_allowed_cidrs : can(cidrhost(c, 0))])
-    error_message = "api_allowed_cidrs needs at least one valid CIDR block. An empty list would make EKS allow everyone."
-  }
+  default     = ["pog.admin"]
 }
 
 variable "addon_versions" {

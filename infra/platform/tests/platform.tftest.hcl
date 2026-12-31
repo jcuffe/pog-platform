@@ -37,10 +37,11 @@ mock_provider "aws" {
   }
 }
 
+# Tests also load terraform.tfvars, so undo what it sets.
 variables {
-  domain            = "example.com"
-  acme_email        = "ops@example.com"
-  api_allowed_cidrs = ["203.0.113.4/32"]
+  domain             = "example.com"
+  acme_email         = "ops@example.com"
+  availability_zones = null
 }
 
 run "secure_defaults" {
@@ -57,8 +58,16 @@ run "secure_defaults" {
   }
 
   assert {
-    condition     = aws_eks_cluster.this.vpc_config[0].public_access_cidrs == toset(["203.0.113.4/32"])
-    error_message = "The public API endpoint must be limited to api_allowed_cidrs."
+    condition     = aws_eks_cluster.this.access_config[0].authentication_mode == "API" && !aws_eks_cluster.this.access_config[0].bootstrap_cluster_creator_admin_permissions
+    error_message = "The API is on the internet, so only explicit access entries may grant access to it."
+  }
+
+  assert {
+    condition = { for k, e in aws_eks_access_entry.admin : k => e.principal_arn } == {
+      github-actions = "arn:aws:iam::123456789012:role/pog-github-actions"
+      "pog.admin"    = "arn:aws:iam::123456789012:user/pog.admin"
+    } && keys(aws_eks_access_policy_association.admin) == keys(aws_eks_access_entry.admin)
+    error_message = "Only GitHub Actions and pog.admin may administer the cluster."
   }
 
   assert {
@@ -210,16 +219,6 @@ run "on_demand_and_budget" {
     condition     = length(aws_budgets_budget.monthly) == 1
     error_message = "A budget should be created when an alert email is set."
   }
-}
-
-run "api_cidrs_cannot_be_empty" {
-  command = plan
-
-  variables {
-    api_allowed_cidrs = []
-  }
-
-  expect_failures = [var.api_allowed_cidrs]
 }
 
 run "all_spot_covers_every_zone" {

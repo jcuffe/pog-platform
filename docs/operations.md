@@ -17,12 +17,12 @@ export KUBECONFIG=~/.kube/pog.yaml
 ```
 
 The kubeconfig holds no credentials: `kubectl` gets a short-lived token from the AWS CLI
-each time. Two things control access:
+each time. It works from any network, so **your AWS sign-in is what protects the cluster**.
+Keep MFA on, and don't create access keys.
 
-- **Network:** your public IP must be in `api_allowed_cidrs`. If it changes, update
-  `platform.tfvars` and [run the workflow](deployments.md#settings).
-- **Identity:** the IAM identity that created the cluster is its administrator. Grant
-  others access with `aws_eks_access_entry` and `aws_eks_access_policy_association`.
+GitHub Actions and the IAM users in `cluster_admin_users` (default: `pog.admin`) are
+administrators. Nobody else has access, even with administrator rights in AWS. To add
+someone, add their IAM user to that list.
 
 There is no SSH. To inspect a node, start a debug pod on it:
 
@@ -179,8 +179,7 @@ issued again, so repeated rebuilds can hit Let's Encrypt's production rate limit
 
 | Symptom | Look at |
 | --- | --- |
-| `kubectl` times out | Your IP isn't in `api_allowed_cidrs` (`curl https://checkip.amazonaws.com`). |
-| `kubectl` says unauthorized | `aws sts get-caller-identity`: it must be the identity that created the cluster, or one with an access entry. |
+| `kubectl` says unauthorized | `aws sts get-caller-identity`: it must be a user in `cluster_admin_users`. |
 | Node group stuck creating | `aws eks describe-nodegroup --cluster-name pog --nodegroup-name pog-spot --query nodegroup.health`. Usual causes: the vCPU quota, or no Spot capacity (add `instance_types` or set `on_demand_node_count = 3` and `spot_node_count = 0`, which needs 6 On-Demand vCPUs). |
 | `tofu apply` fails because the Spot role already exists | Set `create_spot_service_linked_role = false`. |
 | Pods stuck `Pending` | `kubectl describe pod`. *Too many pods* means the nodes are out of pod slots: raise `spot_node_count`. |
@@ -214,8 +213,7 @@ expect to come back.
 3. **Delete the state bucket and GitHub's access**, once the platform is gone. Nothing checks
    that for you, and without the state OpenTofu can't destroy the platform. As `pog.admin`:
 
-   1. In S3, open the bucket whose name starts with `pog-tfstate-`. Save a copy of
-      `config/platform.tfvars` if you want to reuse it.
+   1. In S3, open the bucket whose name starts with `pog-tfstate-`.
    2. [Empty the bucket](https://docs.aws.amazon.com/AmazonS3/latest/userguide/empty-bucket.html).
       This can't be undone. CloudFormation can't delete a bucket that still holds anything.
    3. In CloudFormation, select the `pog-foundation` stack. Turn off its termination

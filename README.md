@@ -82,17 +82,16 @@ key into `.sops.yaml`. Back up the private key as the script suggests.
 scripts/sops-init.sh
 ```
 
-**3. Configure.** Fill in a copy of `infra/platform/terraform.tfvars.example` and upload it
-to the state bucket as `config/platform.tfvars`. Set `domain`, `acme_email` and
-`api_allowed_cidrs`. If the account has used Spot before, search the IAM console's **Roles**
-page for `AWSServiceRoleForEC2Spot`. If it exists, set
+**3. Configure.** Set `domain` and `availability_zones` in
+[`infra/platform/terraform.tfvars`](infra/platform/terraform.tfvars). The contact email is a
+[GitHub secret](docs/deployments.md#settings) instead. If the account has used Spot before,
+search the IAM console's **Roles** page for `AWSServiceRoleForEC2Spot`. If it exists, set
 `create_spot_service_linked_role = false`.
 
-Commit and push `.sops.yaml`.
+Merge that and `.sops.yaml` into `main`.
 
-**4. Create the platform.** Run the **infrastructure** workflow for `platform`, and approve
-its plan and apply jobs. Then add the `availability_zones` output to `platform.tfvars` to
-pin the zones.
+**4. Create the platform.** Run the **infrastructure** workflow, and approve its plan and
+apply jobs.
 
 **5. Delegate the domain**, so that Let's Encrypt can reach the platform. Set the
 `name_servers` output as your domain's NS records at the registrar (or as an NS record in

@@ -18,7 +18,7 @@ Parameters:
     Description: Repository that may manage this account, as owner@owner-id/name@repository-id.
 
 Resources:
-  # Holds OpenTofu's state, the platform's settings and the output of each run.
+  # Holds OpenTofu's state and the output of each run.
   StateBucket:
     Type: AWS::S3::Bucket
     # AWS refuses to delete a bucket that holds objects, so deleting the stack
@@ -121,5 +121,5 @@ Resources:
 
 Outputs:
   StateBucketName:
-    Description: Upload the platform's settings here as config/platform.tfvars.
+    Description: Holds OpenTofu's state, and the full output of each run under runs/.
     Value: !Ref StateBucket

@@ -67,6 +67,16 @@ find clusters -maxdepth 2 -name '*.yaml' -not -path '*/flux-system/*' -print0 |
   xargs -0 kubeconform "${kubeconform_args[@]}"
 
 # ---------------------------------------------------------------------------
+# The cluster's API is on the internet. Helm charts aren't rendered here, so
+# this covers only what we write ourselves.
+section "Access: nothing granted to anonymous users"
+if grep -rnE 'system:(anonymous|unauthenticated)' clusters infrastructure apps; then
+  echo "error: these manifests refer to anonymous users" >&2
+  exit 1
+fi
+echo "no anonymous access found"
+
+# ---------------------------------------------------------------------------
 section "Secrets: no plaintext Secrets in this public repository"
 status=0
 while IFS= read -r -d '' f; do
