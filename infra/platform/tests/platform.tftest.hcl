@@ -13,10 +13,10 @@ mock_provider "aws" {
     defaults = { json = "{}" }
   }
   mock_data "aws_availability_zones" {
-    defaults = { names = ["us-east-1a", "us-east-1b", "us-east-1c", "us-east-1d"] }
+    defaults = { names = ["us-west-1a", "us-west-1b", "us-west-1c"] }
   }
   mock_data "aws_ec2_instance_type_offerings" {
-    defaults = { locations = ["us-east-1a", "us-east-1c", "us-east-1d", "us-east-1e"] }
+    defaults = { locations = ["us-west-1a", "us-west-1c", "us-west-1d"] }
   }
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/mock" }
@@ -30,10 +30,10 @@ mock_provider "aws" {
     }
   }
   mock_resource "aws_lb" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/net/mock/0123456789abcdef" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-west-1:123456789012:loadbalancer/net/mock/0123456789abcdef" }
   }
   mock_resource "aws_lb_target_group" {
-    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/mock/0123456789abcdef" }
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-west-1:123456789012:targetgroup/mock/0123456789abcdef" }
   }
 }
 
@@ -110,12 +110,12 @@ run "high_availability" {
   command = plan
 
   assert {
-    condition     = local.availability_zones == tolist(["us-east-1a", "us-east-1c", "us-east-1d"])
-    error_message = "Nodes must span three zones that support both EKS and the instance type."
+    condition     = local.availability_zones == tolist(["us-west-1a", "us-west-1c"])
+    error_message = "Nodes must span every zone, up to three, that supports both EKS and the instance type."
   }
 
   assert {
-    condition     = length(distinct([for s in aws_subnet.public : s.cidr_block])) == 3
+    condition     = length(distinct([for s in aws_subnet.public : s.cidr_block])) == 2
     error_message = "Each zone needs its own subnet range."
   }
 
@@ -125,18 +125,43 @@ run "high_availability" {
   }
 }
 
-run "one_node_per_zone" {
+run "two_zones" {
   command = plan
 
   assert {
-    condition     = local.on_demand_zones == tolist(["us-east-1a"]) && local.spot_zones == tolist(["us-east-1c", "us-east-1d"])
-    error_message = "The two node groups must use different zones, so the three nodes cover three zones."
+    condition     = local.on_demand_zones == tolist(["us-west-1a"]) && local.spot_zones == tolist(["us-west-1a", "us-west-1c"])
+    error_message = "With two zones, the Spot nodes must use both, so a Spot shortage in one can't take out both nodes."
   }
 
   assert {
     condition     = toset(keys(aws_autoscaling_attachment.ingress)) == toset(["on_demand-http", "on_demand-https", "spot-http", "spot-https"])
     error_message = "Both node groups must receive traffic on both ports."
   }
+}
+
+run "three_zones" {
+  command = plan
+
+  variables {
+    region             = "us-west-2"
+    availability_zones = ["us-west-2a", "us-west-2b", "us-west-2c"]
+  }
+
+  assert {
+    condition     = local.on_demand_zones == tolist(["us-west-2a"]) && local.spot_zones == tolist(["us-west-2b", "us-west-2c"])
+    error_message = "With three zones, the two node groups must use different ones, so the three nodes cover all three."
+  }
+}
+
+run "too_few_zones" {
+  command = plan
+
+  override_data {
+    target = data.aws_availability_zones.available
+    values = { names = ["us-west-1a"] }
+  }
+
+  expect_failures = [aws_vpc.this]
 }
 
 run "ingress_works_from_inside_the_cluster" {
@@ -177,7 +202,7 @@ run "on_demand_and_budget" {
   }
 
   assert {
-    condition     = keys(local.node_groups) == ["on_demand"] && length(local.on_demand_zones) == 3 && length(aws_iam_service_linked_role.spot) == 0
+    condition     = keys(local.node_groups) == ["on_demand"] && local.on_demand_zones == local.availability_zones && length(aws_iam_service_linked_role.spot) == 0
     error_message = "Without Spot, On-Demand must cover all zones and the Spot role must be skipped."
   }
 
@@ -206,7 +231,7 @@ run "all_spot_covers_every_zone" {
   }
 
   assert {
-    condition     = keys(local.node_groups) == ["spot"] && length(local.spot_zones) == 3
+    condition     = keys(local.node_groups) == ["spot"] && local.spot_zones == local.availability_zones
     error_message = "With no On-Demand nodes, Spot must cover all zones."
   }
 }

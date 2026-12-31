@@ -3,8 +3,9 @@
 A Kubernetes platform on AWS for running our web applications.
 
 - **Cluster:** [Amazon EKS](https://docs.aws.amazon.com/eks/latest/userguide/what-is-eks.html).
-  AWS runs the control plane. Workloads run on three small ARM (Graviton) instances in
-  three availability zones: one On-Demand and two Spot, in managed node groups.
+  AWS runs the control plane. Workloads run on three small ARM (Graviton) instances
+  across two availability zones in us-west-1: one On-Demand and two Spot, in managed node
+  groups.
 - **Infrastructure as code:** [OpenTofu](https://opentofu.org) creates the AWS resources, from
   the network to the load balancer and DNS. A small CloudFormation template creates the few
   things OpenTofu itself needs.
@@ -14,7 +15,7 @@ A Kubernetes platform on AWS for running our web applications.
   ([cert-manager](https://cert-manager.io) + Let's Encrypt), and the apps. Secrets are
   committed encrypted with [SOPS](https://getsops.io) + age.
 
-Expected cost is about **$127/month** (see [costs](docs/architecture.md#costs)).
+Expected cost is about **$126/month** (see [costs](docs/architecture.md#costs)).
 
 ```mermaid
 flowchart LR
@@ -22,12 +23,12 @@ flowchart LR
     subgraph aws[AWS account]
         r53[Route53 zone<br/>apex + wildcard] -.-> nlb
         cp[EKS control plane<br/>run by AWS]
-        subgraph vpc[VPC: three public subnets, no NAT]
+        subgraph vpc[VPC in us-west-1: two public subnets, no NAT]
             nlb[Network Load Balancer] --> n1 & n2 & n3
             subgraph ng[Managed node groups: t4g.small]
                 n1[zone 1<br/>On-Demand]
-                n2[zone 2<br/>Spot]
-                n3[zone 3<br/>Spot]
+                n2[zone 1<br/>Spot]
+                n3[zone 2<br/>Spot]
             end
         end
         cp --- ng
@@ -131,7 +132,8 @@ every push to `main` (`.github/workflows/validate.yaml`). It checks:
 - OpenTofu formatting and validation
 - OpenTofu tests against a mocked AWS provider. These pin the security, cost and
   availability properties: nodes reachable only from the load balancer, IMDSv2 with hop
-  limit 1, no paid extended support, one On-Demand and two Spot nodes, three zones.
+  limit 1, no paid extended support, one On-Demand and two Spot nodes, at least two
+  zones.
 - cfn-lint on the CloudFormation template
 - shellcheck on all operator scripts
 - `kustomize build` plus kubeconform schema checks of every manifest

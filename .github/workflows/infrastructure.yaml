@@ -50,7 +50,9 @@ jobs:
           role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/pog-github-actions
           # Names the run in AWS CloudTrail, so every change traces back to its logs.
           role-session-name: pog.github-${{ github.run_id }}-${{ github.job }}
-          aws-region: us-east-1
+          # Also sets AWS_REGION, which ci-tofu.sh uses to find the state bucket.
+          # Keep it the same as `region` in infra/platform/variables.tf.
+          aws-region: us-west-1
           mask-aws-account-id: true
       - id: plan
         env:

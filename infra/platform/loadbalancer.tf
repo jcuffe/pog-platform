@@ -59,8 +59,8 @@ resource "aws_lb" "ingress" {
   subnets            = [for s in aws_subnet.public : s.id]
   security_groups    = [aws_security_group.load_balancer.id]
 
-  # With one node per zone, a zone whose node is being replaced would
-  # otherwise have nowhere to send traffic.
+  # A zone can have a single node. While that node is being replaced, its zone
+  # would otherwise have nowhere to send traffic.
   enable_cross_zone_load_balancing = true
 
   depends_on = [aws_internet_gateway.this]

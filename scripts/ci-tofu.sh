@@ -32,7 +32,7 @@ trap finish EXIT
 
 tofu=(tofu -chdir=infra/platform)
 export TF_IN_AUTOMATION=1 TF_INPUT=0
-quietly "${tofu[@]}" init -no-color -lockfile=readonly -backend-config="bucket=$bucket" -backend-config="region=us-east-1"
+quietly "${tofu[@]}" init -no-color -lockfile=readonly -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
 
 if [ "$mode" = plan ]; then
   # Holds an email address, so it lives in the bucket and not in this repository.

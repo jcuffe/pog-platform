@@ -28,6 +28,8 @@ summaries.
   where `<service>` is for example `AmazonEKS`, `AmazonEC2`, `AWSELB` or
   `AmazonVPC`. The `AmazonEC2` file is very large, so stream `index.csv` and
   filter it.
+  The `us-east-1` in the host name is where AWS hosts the price files for every
+  region, so keep it. `<region>` is ours: `us-west-1`.
 - Live Spot prices, as loaded by AWS's Spot pricing page:
   `https://website.spot.ec2.aws.a2z.com/spot.json`
   (`spot-price.s3.amazonaws.com/spot.js` is stale: last updated May 2024.)

@@ -12,7 +12,7 @@
 ## How it fits together
 
 ```
-operator --tofu apply--> AWS:  VPC ─ 3 public subnets (one per zone, no NAT)
+operator --tofu apply--> AWS:  VPC ─ 2 public subnets (one per zone, no NAT)
                                EKS control plane + add-ons (VPC CNI, kube-proxy, CoreDNS, metrics-server)
                                managed node groups: t4g.small, 1 On-Demand + 2 Spot
                                NLB :80/:443 ─► NodePorts 30080/30443 on every node
@@ -45,11 +45,12 @@ NodePorts must match `ingress_ports` in `infra/platform/loadbalancer.tf`.
 | Decision | Choice | Why / trade-off |
 | --- | --- | --- |
 | Kubernetes distribution | Amazon EKS | AWS runs and patches a multi-zone control plane. This replaced an earlier single-node k3s design, which cost less but left the control plane, its data and recovery to us. |
+| Region | us-west-1 (N. California), in two zones | Our preference. [Newer accounts get two zones there](https://docs.aws.amazon.com/global-infrastructure/latest/regions/aws-availability-zones.html), the minimum [EKS accepts](https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html), so losing a whole zone can leave a single node (see [Capacity](#capacity)). A region with three zones would leave two. EKS can't use one of the region's three zones, so [check yours](aws-account.md#3-pre-bootstrap-create-the-state-bucket-and-githubs-access) first. Nothing we configure has to be in us-east-1. |
 | Support policy | `STANDARD` | New clusters default to [`EXTENDED`](https://docs.aws.amazon.com/eks/latest/userguide/view-upgrade-policy.html), which adds $0.50/hour once a version leaves standard support. `STANDARD` upgrades the cluster automatically at that point instead. |
 | Node management | Managed node group, not EKS Auto Mode | [Managed node groups](https://docs.aws.amazon.com/eks/latest/userguide/managed-node-groups.html) already create, drain and replace nodes at no extra charge. Auto Mode adds a per-instance fee and [doesn't support small instances](https://docs.aws.amazon.com/eks/latest/userguide/automode-learn-instances.html). We give up automatic scaling and automatic add-on updates. |
-| Nodes | 3 × `t4g.small` (Graviton, 2 vCPU / 2 GiB), one per zone: 1 On-Demand, 2 Spot | See [Capacity](#capacity). AWS's [free trial](https://aws.amazon.com/ec2/faqs/) covers the On-Demand node until 31 December 2027, and AWS can't reclaim it as it can Spot. This also fits the default quotas of 5 vCPUs each. Apps must ship arm64 or multi-arch images. CPU credits are `standard`, because T4g [defaults to unlimited](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances-unlimited-mode-concepts.html), which can bill extra. |
+| Nodes | 3 × `t4g.small` (Graviton, 2 vCPU / 2 GiB): 1 On-Demand, and 2 Spot in different zones | See [Capacity](#capacity). AWS's [free trial](https://aws.amazon.com/ec2/faqs/) covers the On-Demand node until 31 December 2027, and AWS can't reclaim it as it can Spot. This also fits the default quotas of 5 vCPUs each. Apps must ship arm64 or multi-arch images. CPU credits are `standard`, because T4g [defaults to unlimited](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/burstable-performance-instances-unlimited-mode-concepts.html), which can bill extra. |
 | Node patching | Weekly EventBridge schedule calling [`UpdateNodegroupVersion`](https://docs.aws.amazon.com/eks/latest/APIReference/API_UpdateNodegroupVersion.html) | EKS replaces nodes with the newest image but only when asked. The schedule's role can do nothing else. |
-| Network | Public subnets, no NAT gateway | A NAT gateway costs $0.045/hour (about $33/month) plus traffic. Nodes have public IPs, but their security group admits only the load balancer and the cluster. |
+| Network | Public subnets, no NAT gateway | A NAT gateway costs $0.048/hour (about $35/month) plus traffic. Nodes have public IPs, but their security group admits only the load balancer and the cluster. |
 | Load balancer | Network Load Balancer owned by OpenTofu, targeting Traefik NodePorts | No load balancer controller to run and upgrade, no AWS permissions inside the cluster, and DNS stays in one place. |
 | Client addresses | Proxy protocol, with client IP preservation off | With preservation on, a node [can't reach itself through the load balancer](https://docs.aws.amazon.com/elasticloadbalancing/latest/network/load-balancer-troubleshooting.html), which breaks cert-manager's self-check. Traefik trusts the protocol only from the VPC. |
 | Infrastructure changes | GitHub Actions with short-lived AWS credentials, approved per run | No stored AWS keys and nothing to install. The role is an administrator, so the `production` environment's approval protects the account. See [deployments](deployments.md). |
@@ -82,28 +83,33 @@ The platform needs about 12 to 13 of those slots: Flux 4, cert-manager 3, Traefi
 CoreDNS 2 and metrics-server 1 to 2. **Pod slots run out before memory does.** To keep
 surviving the loss of a node, keep the total at 18 or fewer.
 
+**Losing a whole zone can leave one node**, with 9 slots. That is too few for everything, so
+some pods, possibly including your apps, would wait until a replacement Spot node starts in
+the surviving zone. The On-Demand node stays in one zone, so it returns only when that zone does.
+
 Don't raise the limit to EKS's 110-pod maximum on these nodes: that would reserve 1,465 MiB
 of each node's 2 GiB. Add nodes or use a larger `instance_types` value.
 
 ## Costs
 
-us-east-1, 730 hours, checked 24 December 2026 against AWS's
-[EKS](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEKS/current/us-east-1/index.json),
-[load balancer](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSELB/current/us-east-1/index.json),
-[VPC](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-east-1/index.json),
+us-west-1, 730 hours, checked 31 December 2026 against AWS's
+[EKS](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonEKS/current/us-west-1/index.json),
+[load balancer](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSELB/current/us-west-1/index.json),
+[VPC](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonVPC/current/us-west-1/index.json),
 [Route53](https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/current/index.json) and
-EC2 price lists and its [Spot price page](https://aws.amazon.com/ec2/spot/pricing/).
+EC2 price lists and its [Spot price page](https://aws.amazon.com/ec2/spot/pricing/). (AWS hosts
+the price files for every region in us-east-1, hence the links.)
 
 | Item | Rate | Monthly |
 | --- | --- | --- |
 | EKS control plane | $0.10/hour | $73.00 |
-| 1 × `t4g.small` On-Demand, in the free trial (then $0.0168/hour, $12.26) | $0 | $0.00 |
-| 2 × `t4g.small` Spot | $0.0068/hour | $9.93 |
-| 6 public IPv4 addresses (3 nodes, 3 load balancer) | $0.005/hour | $21.90 |
-| Network Load Balancer, before usage ($0.006 per capacity unit-hour) | $0.0225/hour | $16.43 |
-| 3 × 20 GiB gp3 | $0.08/GiB | $4.80 |
+| 1 × `t4g.small` On-Demand, in the free trial (then $0.02/hour, $14.60) | $0 | $0.00 |
+| 2 × `t4g.small` Spot | $0.007/hour | $10.22 |
+| 5 public IPv4 addresses (3 nodes, 2 load balancer) | $0.005/hour | $18.25 |
+| Network Load Balancer, before usage ($0.006 per capacity unit-hour) | $0.0252/hour | $18.40 |
+| 3 × 20 GiB gp3 | $0.096/GiB | $5.76 |
 | Route53 hosted zone | $0.50 | $0.50 |
-| **Total** | | **about $127** (about $139 once the trial ends) |
+| **Total** | | **about $126** (about $141 once the trial ends) |
 
 Set `budget_alert_email` to get an email at 80% of actual spend and at 100% of forecast
 spend.

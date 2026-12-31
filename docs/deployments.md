@@ -49,6 +49,10 @@ records who made each change to the account:
 | People | their own IAM user, such as `pog.admin` |
 | Claude, through the AWS MCP server | whichever user connected it, with `invokedBy` set to `aws-mcp.amazonaws.com` |
 
+Look in **us-west-1** for most changes. Changes to IAM, such as roles and users, are recorded
+[only in us-east-1](https://repost.aws/knowledge-center/cloudtrail-logs-iam-user-activity),
+because IAM is a global service that AWS runs there. That can't be changed.
+
 GitHub has a role instead of an IAM user because a user would need a stored access key.
 
 ## Settings

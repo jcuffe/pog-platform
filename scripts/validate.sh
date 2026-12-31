@@ -29,7 +29,7 @@ tofu -chdir=infra/platform test
 
 # ---------------------------------------------------------------------------
 section "CloudFormation: foundation template"
-cfn-lint --regions us-east-1 -- infra/bootstrap/foundation.yaml
+cfn-lint --regions us-west-1 -- infra/bootstrap/foundation.yaml
 echo "cfn-lint passed"
 
 # ---------------------------------------------------------------------------
@@ -51,7 +51,7 @@ kubeconform_args=(
 # shellcheck disable=SC2016 # literal ${VARS}, not shell expansions
 substitute() {
   sed -e 's/${DOMAIN}/example.com/g' -e 's/${ACME_EMAIL}/admin@example.com/g' \
-    -e 's/${CLUSTER_NAME}/pog/g' -e 's/${AWS_REGION}/us-east-1/g' -e 's|${VPC_CIDR}|10.0.0.0/16|g'
+    -e 's/${CLUSTER_NAME}/pog/g' -e 's/${AWS_REGION}/us-west-1/g' -e 's|${VPC_CIDR}|10.0.0.0/16|g'
 }
 
 # Directories with a kustomization.yaml are built (as Flux would) and the

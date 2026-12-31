@@ -73,14 +73,23 @@ use. One CloudFormation template,
 deploy it in the browser, and AWS keeps track of what it created. CloudFormation
 [adds no charge](https://aws.amazon.com/cloudformation/pricing/) for this.
 
-First, in GitHub, set up the [`production` environment](deployments.md#how-access-works)
+**Check the zones first.** EKS needs two zones and
+[can't use `usw1-az2`](https://docs.aws.amazon.com/eks/latest/userguide/network-reqs.html),
+while newer accounts
+[get only two zones in us-west-1](https://docs.aws.amazon.com/global-infrastructure/latest/regions/aws-availability-zones.html).
+As `pog.admin`, open **AWS Global View**, select us-west-1 on the **Regions** tab, choose
+**View details**, and read the **Zone ID** column on the **Zones** tab. It must list both
+`usw1-az1` and `usw1-az3`. If it doesn't, stop: this platform can't run in us-west-1 from
+this account, so choose another region before creating anything.
+
+Then, in GitHub, set up the [`production` environment](deployments.md#how-access-works)
 with its required reviewer and branch limit, but **not its secret yet**. The template's role
 is an administrator, and the reviewer is what guards it.
 
-Then, as `pog.admin`:
+Next, as `pog.admin`:
 
 1. Read the template on `main`, then download it with GitHub's **Download raw file** button.
-2. Open [CloudFormation in us-east-1](https://us-east-1.console.aws.amazon.com/cloudformation/home?region=us-east-1).
+2. Open [CloudFormation in us-west-1](https://us-west-1.console.aws.amazon.com/cloudformation/home?region=us-west-1).
    Choose **Create stack → With new resources (standard)**, then **Choose an existing
    template → Upload a template file**.
 3. Name the stack `pog-foundation` and keep the default parameters.
@@ -113,8 +122,8 @@ To remove everything, see [Tearing down](operations.md#tearing-down).
    Credits last weeks at our costs, so spend no effort beyond the quick ones.
 2. If the organization is an eligible startup,
    [apply for Activate](https://aws.amazon.com/startups/credits) now.
-3. In the [Service Quotas console](https://us-east-1.console.aws.amazon.com/servicequotas/home/services/ec2/quotas)
-   for us-east-1, look up these Amazon EC2 quotas:
+3. In the [Service Quotas console](https://us-west-1.console.aws.amazon.com/servicequotas/home/services/ec2/quotas)
+   for us-west-1, look up these Amazon EC2 quotas. Each region has its own:
 
    | Quota | Code | The platform needs |
    | --- | --- | --- |
