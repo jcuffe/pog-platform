@@ -35,9 +35,7 @@ export TF_IN_AUTOMATION=1 TF_INPUT=0
 quietly "${tofu[@]}" init -no-color -lockfile=readonly -backend-config="bucket=$bucket" -backend-config="region=$AWS_REGION"
 
 if [ "$mode" = plan ]; then
-  # Holds an email address, so it lives in the bucket and not in this repository.
-  quietly aws s3 cp "s3://$bucket/config/platform.tfvars" "$work/platform.tfvars"
-  args=("-var-file=$work/platform.tfvars")
+  args=()
   if [ "${DESTROY:-}" = true ]; then
     args+=(-destroy)
     echo "::warning::This plan destroys the whole platform."

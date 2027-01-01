@@ -9,17 +9,20 @@ resource "aws_eks_cluster" "this" {
   bootstrap_self_managed_addons = false
 
   access_config {
-    authentication_mode                         = "API"
-    bootstrap_cluster_creator_admin_permissions = true
+    authentication_mode = "API"
+    # Administrators are listed below instead, so access doesn't depend on who
+    # happened to create the cluster.
+    bootstrap_cluster_creator_admin_permissions = false
   }
 
   vpc_config {
     subnet_ids = [for s in aws_subnet.public : s.id]
 
-    # Operators use the public endpoint, limited to api_allowed_cidrs and
-    # authenticated by AWS IAM. Nodes use the private one.
+    # Operators and GitHub Actions use the public endpoint, where AWS IAM
+    # authenticates every request. Their addresses change, so it isn't limited
+    # to certain networks. Nodes use the private endpoint.
     endpoint_public_access  = true
-    public_access_cidrs     = var.api_allowed_cidrs
+    public_access_cidrs     = ["0.0.0.0/0"]
     endpoint_private_access = true
   }
 
@@ -34,6 +37,38 @@ resource "aws_eks_cluster" "this" {
     aws_iam_role_policy_attachment.cluster,
     aws_route_table_association.public,
   ]
+}
+
+# ---------------------------------------------------------------------------
+# Who may use the Kubernetes API. Nobody else can, even with AWS permissions,
+# until they have an entry here. (EKS adds one for the nodes itself.)
+# ---------------------------------------------------------------------------
+
+locals {
+  cluster_admins = merge(
+    # Created by infra/bootstrap/foundation.yaml.
+    { github-actions = "${local.arn_prefix}:iam::${local.account_id}:role/${var.name}-github-actions" },
+    { for user in var.cluster_admin_users : user => "${local.arn_prefix}:iam::${local.account_id}:user/${user}" },
+  )
+}
+
+resource "aws_eks_access_entry" "admin" {
+  for_each = local.cluster_admins
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = each.value
+}
+
+resource "aws_eks_access_policy_association" "admin" {
+  for_each = local.cluster_admins
+
+  cluster_name  = aws_eks_cluster.this.name
+  principal_arn = aws_eks_access_entry.admin[each.key].principal_arn
+  policy_arn    = "${local.arn_prefix}:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
 }
 
 # ---------------------------------------------------------------------------

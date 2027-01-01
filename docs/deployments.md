@@ -34,9 +34,15 @@ administrator, so **the `production` environment's approval is what protects the
 It must have:
 
 - a required reviewer
-- deployment branches limited to `main`
-- a secret named `AWS_ACCOUNT_ID` with the 12-digit account ID. It isn't a credential, but
-  as a secret it stays out of the public logs.
+- deployment branches limited to `main`: choose **Selected branches and tags** and add a
+  rule for the branch `main`. Don't choose **Protected branches only**. It counts only
+  branch protection rules, not rulesets, and without any
+  [every branch can deploy](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments#deployment-branches-and-tags).
+
+It needs no secrets. Each job checks the first two settings before it signs in to AWS, and
+stops if either is missing. That matters because GitHub
+[creates a missing environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)
+without any protection.
 
 ## Audit trail
 
@@ -57,10 +63,13 @@ GitHub has a role instead of an IAM user because a user would need a stored acce
 
 ## Settings
 
-The platform's settings include an email address, so they live in the state bucket at
-`config/platform.tfvars`, in the format of `infra/platform/terraform.tfvars.example`. The
-bucket keeps old versions. After changing the file, run the workflow by hand for
-`platform`.
+Settings are in [`infra/platform/terraform.tfvars`](../infra/platform/terraform.tfvars), so
+they change by pull request like everything else. `variables.tf` describes them all.
+
+They include the AWS account ID and a contact email. Neither is a credential, and AWS says
+account IDs are
+[not secret, sensitive or confidential](https://docs.aws.amazon.com/accounts/latest/reference/manage-acct-identifiers.html).
+Never put a password or key there, because this repository is public.
 
 ## Using another repository
 

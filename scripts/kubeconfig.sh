@@ -13,5 +13,5 @@ need aws kubectl
 mkdir -p "$(dirname "$POG_KUBECONFIG")"
 aws eks update-kubeconfig --name "$POG_NAME" --alias "$POG_NAME" --kubeconfig "$POG_KUBECONFIG"
 kubectl --kubeconfig "$POG_KUBECONFIG" get --raw /readyz >/dev/null ||
-  die "the API did not answer. Is your current IP in api_allowed_cidrs (infra/platform/terraform.tfvars)?"
+  die "the API refused or did not answer. Is your IAM user in cluster_admin_users (infra/platform/variables.tf)?"
 echo "Connected. Run: export KUBECONFIG=$POG_KUBECONFIG"
