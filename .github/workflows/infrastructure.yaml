@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     permissions:
+      actions: read # to check the environment
       contents: read
       id-token: write
     outputs:
@@ -35,32 +36,35 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # Without the secrets, the environment probably isn't protected yet either.
-      - name: Check that the environment is set up
+      # GitHub creates a missing environment without any protection, and the AWS
+      # role is an administrator. So don't trust that `production` is protected.
+      - name: Check that the environment needs approval
         env:
-          AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
-          CONTACT_EMAIL: ${{ secrets.CONTACT_EMAIL }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          [ -n "$AWS_ACCOUNT_ID" ] && [ -n "$CONTACT_EMAIL" ] || { echo "::error::Set up the production environment first: docs/aws-account.md"; exit 1; }
+          protected=$(gh api "repos/$GITHUB_REPOSITORY/environments/production" \
+            --jq 'any(.protection_rules[]; .type == "required_reviewers") and .deployment_branch_policy.custom_branch_policies == true')
+          [ "$protected" = true ] || { echo "::error::Protect the production environment first: docs/deployments.md"; exit 1; }
+      - id: settings
+        run: |
+          id=$(sed -nE 's/^account_id *= *"([0-9]{12})".*$/\1/p' infra/platform/terraform.tfvars)
+          [ -n "$id" ] || { echo "::error::account_id is missing from terraform.tfvars"; exit 1; }
+          echo "account_id=$id" >>"$GITHUB_OUTPUT"
       - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4 # v2
         with:
           tofu_version: 1.13.11
           tofu_wrapper: false
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
         with:
-          role-to-assume: arn:aws:iam::${{ secrets.AWS_ACCOUNT_ID }}:role/pog-github-actions
+          role-to-assume: arn:aws:iam::${{ steps.settings.outputs.account_id }}:role/pog-github-actions
           # Names the run in AWS CloudTrail, so every change traces back to its logs.
           role-session-name: pog.github-${{ github.run_id }}-${{ github.job }}
           # Also sets AWS_REGION, which ci-tofu.sh uses to find the state bucket.
           # Keep it the same as `region` in infra/platform/variables.tf.
           aws-region: us-west-1
-          mask-aws-account-id: true
       - id: plan
         env:
           DESTROY: ${{ inputs.destroy }}
-          # The only private settings. The rest are in infra/platform/terraform.tfvars.
-          TF_VAR_acme_email: ${{ secrets.CONTACT_EMAIL }}
-          TF_VAR_budget_alert_email: ${{ secrets.CONTACT_EMAIL }}
         run: scripts/ci-tofu.sh "$GITHUB_JOB"
 
   apply:
@@ -69,6 +73,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: production
     permissions:
+      actions: read # to check the environment
       contents: read
       id-token: write
     steps: *steps

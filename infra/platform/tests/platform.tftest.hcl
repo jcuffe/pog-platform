@@ -39,8 +39,10 @@ mock_provider "aws" {
 
 # Tests also load terraform.tfvars, so undo what it sets.
 variables {
+  account_id         = "123456789012"
   domain             = "example.com"
   acme_email         = "ops@example.com"
+  budget_alert_email = null
   availability_zones = null
 }
 

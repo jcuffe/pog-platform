@@ -13,6 +13,16 @@ variable "name" {
   }
 }
 
+variable "account_id" {
+  description = "AWS account the platform belongs to. OpenTofu refuses to run against any other."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[0-9]{12}$", var.account_id))
+    error_message = "account_id must be 12 digits."
+  }
+}
+
 variable "region" {
   description = "AWS region. The state bucket is in the same one, so also change `aws-region` in .github/workflows/infrastructure.yaml."
   type        = string

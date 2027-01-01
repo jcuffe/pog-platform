@@ -83,8 +83,8 @@ As `pog.admin`, open **AWS Global View**, select us-west-1 on the **Regions** ta
 this account, so choose another region before creating anything.
 
 Then, in GitHub, set up the [`production` environment](deployments.md#how-access-works)
-with its required reviewer and branch limit, but **not its secrets yet**. The template's role
-is an administrator, and the reviewer is what guards it.
+with its required reviewer and branch limit. The template's role is an administrator, and
+the reviewer is what guards it.
 
 Next, as `pog.admin`:
 
@@ -106,7 +106,7 @@ Next, as `pog.admin`:
 If creation fails, CloudFormation removes what it had created. The reason is on the
 **Events** tab. Delete the failed stack before trying again.
 
-Finally, add the `AWS_ACCOUNT_ID` and `CONTACT_EMAIL` secrets to the `production` environment.
+Finally, set `account_id` in `infra/platform/terraform.tfvars`.
 
 **Changing the template later:** merging a change doesn't deploy it. Download the new
 version and create a [change set](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/using-cfn-updating-stacks-changesets.html)
@@ -138,8 +138,8 @@ To remove everything, see [Tearing down](operations.md#tearing-down).
 ## 5. Provision
 
 Follow the [bootstrap steps](../README.md#bootstrap-first-time). Charges start when the
-cluster is created, at about $0.17 an hour. AWS emails the `CONTACT_EMAIL` address before
-spending passes the budget.
+cluster is created, at about $0.17 an hour. AWS emails `budget_alert_email` before spending
+passes the budget.
 
 To stop the charges after a trial run, use
 [Tearing down](operations.md#tearing-down).

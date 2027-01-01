@@ -82,10 +82,10 @@ key into `.sops.yaml`. Back up the private key as the script suggests.
 scripts/sops-init.sh
 ```
 
-**3. Configure.** Set `domain` and `availability_zones` in
-[`infra/platform/terraform.tfvars`](infra/platform/terraform.tfvars). The contact email is a
-[GitHub secret](docs/deployments.md#settings) instead. If the account has used Spot before,
-search the IAM console's **Roles** page for `AWSServiceRoleForEC2Spot`. If it exists, set
+**3. Configure.** Fill in
+[`infra/platform/terraform.tfvars`](infra/platform/terraform.tfvars): the account ID, domain,
+email addresses and zones. If the account has used Spot before, search the IAM console's
+**Roles** page for `AWSServiceRoleForEC2Spot`. If it exists, set
 `create_spot_service_linked_role = false`.
 
 Merge that and `.sops.yaml` into `main`.
